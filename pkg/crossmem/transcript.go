@@ -17,8 +17,11 @@ type event struct {
 	at   time.Time
 }
 
-func (c *Client) sessionQA(session Session) []QARecord {
-	return qaPairs(c.sessionEvents(session, false), session)
+// sessionQA builds the session's Q&A records. slim keeps only question,
+// answer, folder and time: the readers are asked for text alone, so tool
+// output and thinking are never decoded, and no messages are built.
+func (c *Client) sessionQA(session Session, slim bool) []QARecord {
+	return qaPairs(c.sessionEvents(session, slim), session, slim)
 }
 
 func (c *Client) sessionEvents(session Session, textOnly bool) []event {
@@ -27,17 +30,26 @@ func (c *Client) sessionEvents(session Session, textOnly bool) []event {
 	}
 	switch session.Provider {
 	case "devin":
-		return c.devinEvents(session.ID)
+		return c.devinEvents(session.ID, textOnly)
 	case "opencode":
-		return c.openCodeEvents(session.ID)
+		return c.openCodeEvents(session.ID, textOnly)
 	case "copilot-cli":
 		return c.copilotCLIEvents(session.ID)
 	default:
-		return c.jsonlEvents(session.Path, session.Provider)
+		return c.jsonlEvents(session.Path, session.Provider, textOnly)
 	}
 }
 
-func (c *Client) jsonlEvents(path string, provider string) []event {
+// Text-only reads skip whole transcript lines that can only hold tool traffic
+// before decoding them: a Claude tool result is a "user" line carrying
+// toolUseResult, and every Codex line with conversational text names a
+// message type ("message" or "user_message").
+var (
+	claudeToolResultKey = []byte(`"toolUseResult"`)
+	codexMessageKey     = []byte(`"message"`)
+)
+
+func (c *Client) jsonlEvents(path string, provider string, textOnly bool) []event {
 	data, err := withRetry(c.log, "read jsonl events "+path, func() ([]byte, error) {
 		return os.ReadFile(path)
 	})
@@ -52,6 +64,14 @@ func (c *Client) jsonlEvents(path string, provider string) []event {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
+		}
+		if textOnly {
+			if provider == "claude" && bytes.Contains(line, claudeToolResultKey) {
+				continue
+			}
+			if provider == "codex" && !bytes.Contains(line, codexMessageKey) {
+				continue
+			}
 		}
 		events = append(events, eventsFromLine(line, provider)...)
 	}
@@ -278,7 +298,7 @@ func copilotEvents(obj map[string]any) []event {
 	return events
 }
 
-func qaPairs(events []event, session Session) []QARecord {
+func qaPairs(events []event, session Session, slim bool) []QARecord {
 	// A turn the store did not timestamp takes the time of the turn before it,
 	// or the session's start: both are stable as the session grows, unlike its
 	// modified time, so re-exporting a session keys its old turns the same way.
@@ -293,7 +313,7 @@ func qaPairs(events []event, session Session) []QARecord {
 		if current == nil {
 			return
 		}
-		if current.Q == "" && len(current.Messages) == 0 {
+		if current.Q == "" && current.A == "" && len(current.Messages) == 0 {
 			current = nil
 			return
 		}
@@ -313,7 +333,7 @@ func qaPairs(events []event, session Session) []QARecord {
 			Q:         q,
 			Time:      at.UTC().Format(time.RFC3339),
 		}
-		if q != "" {
+		if q != "" && !slim {
 			current.Messages = append(current.Messages, Message{Role: "user", Content: q})
 		}
 	}
@@ -339,15 +359,17 @@ func qaPairs(events []event, session Session) []QARecord {
 			} else {
 				current.A += "\n\n" + ev.text
 			}
-			current.Messages = append(current.Messages, Message{Role: "assistant", Content: ev.text})
+			if !slim {
+				current.Messages = append(current.Messages, Message{Role: "assistant", Content: ev.text})
+			}
 		case "thinking":
-			if ev.text == "" {
+			if ev.text == "" || slim {
 				continue
 			}
 			ensure(ev.at)
 			current.Messages = append(current.Messages, Message{Role: "thinking", Content: ev.text})
 		case "tool":
-			if ev.text == "" && ev.name == "" {
+			if slim || (ev.text == "" && ev.name == "") {
 				continue
 			}
 			ensure(ev.at)
@@ -433,7 +455,7 @@ func asList(value any) []any {
 	return []any{value}
 }
 
-func (c *Client) devinEvents(sessionID string) []event {
+func (c *Client) devinEvents(sessionID string, textOnly bool) []event {
 	if sessionID == "" {
 		return nil
 	}
@@ -448,7 +470,11 @@ func (c *Client) devinEvents(sessionID string) []event {
 	}
 	defer db.Close()
 	rows, err := withRetry(c.log, "query devin events", func() (*sql.Rows, error) {
-		return db.Query(`select chat_message from message_nodes where session_id = ? order by node_id`, sessionID)
+		query := `select chat_message from message_nodes where session_id = ?`
+		if textOnly {
+			query += ` and json_extract(chat_message, '$.role') in ('user', 'assistant')`
+		}
+		return db.Query(query+` order by node_id`, sessionID)
 	})
 	if err != nil {
 		c.log.debugf("devin events query session=%q err=%q", sessionID, err)
@@ -511,19 +537,19 @@ func (c *Client) copilotCLIEvents(sessionID string) []event {
 	return events
 }
 
-func (c *Client) openCodeEvents(sessionID string) []event {
+func (c *Client) openCodeEvents(sessionID string, textOnly bool) []event {
 	if sessionID == "" {
 		return nil
 	}
 	for _, dbPath := range c.openCodeDBs() {
-		if events := c.openCodeEventsFromDB(dbPath, sessionID); len(events) > 0 {
+		if events := c.openCodeEventsFromDB(dbPath, sessionID, textOnly); len(events) > 0 {
 			return events
 		}
 	}
 	return nil
 }
 
-func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string) []event {
+func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string, textOnly bool) []event {
 	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(250)")
 	if err != nil {
 		c.log.debugf("opencode events open db=%q err=%q", dbPath, err)
@@ -531,7 +557,13 @@ func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string) []event {
 	}
 	defer db.Close()
 	rows, err := withRetry(c.log, "query opencode events", func() (*sql.Rows, error) {
-		return db.Query(`select m.data, p.data from part p join message m on m.id = p.message_id where p.session_id = ? order by m.time_created, p.time_created`, sessionID)
+		query := `select m.data, p.data from part p join message m on m.id = p.message_id where p.session_id = ?`
+		if textOnly {
+			// Tool parts carry whole command outputs; a text-only read never
+			// pulls them out of the database.
+			query += ` and json_extract(p.data, '$.type') = 'text'`
+		}
+		return db.Query(query+` order by m.time_created, p.time_created`, sessionID)
 	})
 	if err != nil {
 		c.log.debugf("opencode events query session=%q err=%q", sessionID, err)

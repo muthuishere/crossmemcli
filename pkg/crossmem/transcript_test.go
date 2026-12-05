@@ -69,7 +69,7 @@ func TestQAPairsCarrySessionFolderAndTime(t *testing.T) {
 		{kind: "assistant", text: "writing it"},
 		{kind: "assistant", text: "done"},
 		{kind: "user", text: "never answered"},
-	}, session)
+	}, session, false)
 	if len(pairs) != 2 {
 		t.Fatalf("pairs = %#v", pairs)
 	}

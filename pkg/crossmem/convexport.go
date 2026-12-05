@@ -43,6 +43,9 @@ type ConvExportOptions struct {
 	Provider string
 	CWD      string
 	Limit    int
+	// Slim writes question, answer, folder and time only — no messages — and
+	// reads only user and assistant text from the stores.
+	Slim bool
 }
 
 // ConvExportResult is what conversation export wrote.
@@ -131,7 +134,7 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			for _, pair := range c.sessionQA(session) {
+			for _, pair := range c.sessionQA(session, opts.Slim) {
 				line, err := marshalQA(pair)
 				if err != nil {
 					continue

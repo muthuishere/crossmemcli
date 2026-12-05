@@ -171,11 +171,14 @@ Options:
   --out <dir>                             output directory (default: <folder>/.crossmem, else dumpDir / ~/.assets/convdump)
   --provider <name>                       claude, codex, copilot, copilot-cli, devin, opencode, grok, kimi, gemini, antigravity, or all (default: all)
   --limit <number>                        max sessions (default: all)
+  --slim                                  q, a, folder and time only: no messages, and tool output
+                                          and thinking are never read from the stores (fast)
   --json                                  print the result as JSON
   -h, --help                              display help for command
 
 Examples:
   crossmem export
+  crossmem export --slim
   crossmem export .
   crossmem export --out ~/conversations
   crossmem export --provider claude --json
@@ -483,6 +486,7 @@ func runExport(args []string, stdout io.Writer) error {
 	provider := fs.String("provider", "all", "provider")
 	jsonOut := fs.Bool("json", false, "print the result as JSON")
 	limit := fs.Int("limit", 0, "max sessions")
+	slim := fs.Bool("slim", false, "questions and answers only, no messages")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -495,6 +499,7 @@ func runExport(args []string, stdout io.Writer) error {
 		Provider: *provider,
 		CWD:      positional,
 		Limit:    *limit,
+		Slim:     *slim,
 	})
 	sp.Stop()
 	if err != nil {

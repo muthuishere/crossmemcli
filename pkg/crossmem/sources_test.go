@@ -380,3 +380,48 @@ func TestProtoTimestampField1RejectsGarbage(t *testing.T) {
 		t.Fatalf("decoded %v", got)
 	}
 }
+
+func TestSlimExportMatchesFullWithoutMessages(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "repo")
+	grokRoot := filepath.Join(t.TempDir(), "grok")
+	writeGrokSession(t, grokRoot, work, "grok-slim")
+	kimiRoot := filepath.Join(t.TempDir(), "kimi")
+	writeKimiSession(t, kimiRoot, work, "session_slim", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+work+`"}`)
+	claudeRoot := filepath.Join(t.TempDir(), "claude")
+	mustWrite(t, filepath.Join(claudeRoot, "-repo", "claude-slim.jsonl"), jsonLines(
+		`{"type":"user","cwd":"`+work+`","timestamp":"2026-11-01T00:00:00Z","message":{"content":"run the tests"}}`,
+		`{"type":"assistant","timestamp":"2026-11-01T00:00:01Z","message":{"content":[{"type":"thinking","thinking":"go test"},{"type":"tool_use","name":"Bash","input":{"command":"go test ./..."}},{"type":"text","text":"Running them."}]}}`,
+		`{"type":"user","timestamp":"2026-11-01T00:00:02Z","toolUseResult":"ok all","message":{"content":[{"type":"tool_result","content":"ok all"}]}}`,
+		`{"type":"assistant","timestamp":"2026-11-01T00:00:03Z","message":{"content":[{"type":"text","text":"All green."}]}}`,
+	))
+	ocPath := filepath.Join(t.TempDir(), "opencode", "opencode.db")
+	mustWriteOpenCodeDB(t, ocPath, true, []ocSession{{id: "ses_slim", directory: work, title: "slim", updated: 1793000000000, question: "oc question", answer: "oc answer"}})
+	c := newTestClient(t, map[string]string{
+		"grok:sessions":            grokRoot,
+		"kimi:sessions":            kimiRoot,
+		"claude:jsonl-projects":    claudeRoot,
+		"opencode:sqlite-sessions": ocPath,
+	})
+
+	full, _, _ := exportFor(t, c, ConvExportOptions{CWD: work})
+	slim, raws, out := exportFor(t, c, ConvExportOptions{CWD: work, Slim: true})
+	key := func(r QARecord) string { return r.SessionID + "|" + r.Time + "|" + r.Folder + "|" + r.Q + "|" + r.A }
+	want := map[string]bool{}
+	for _, r := range full {
+		if r.Q != "" || r.A != "" {
+			want[key(r)] = true
+		}
+	}
+	if len(slim) != len(want) || len(slim) < 5 {
+		t.Fatalf("slim has %d records, full has %d with text:\n%s", len(slim), len(want), out)
+	}
+	for i, r := range slim {
+		if !want[key(r)] {
+			t.Fatalf("slim record differs from full: %#v", r)
+		}
+		if _, ok := raws[i]["messages"]; ok {
+			t.Fatalf("slim record %d still has a messages key", i)
+		}
+	}
+	assertNoLeak(t, out, "go test ./...", "ok all", "read_file", "list.go")
+}
