@@ -204,3 +204,61 @@ func TestKimiListLoadExport(t *testing.T) {
 	}
 	assertNoLeak(t, out, "k9-secret", "You are Kimi", "system-reminder", "Skill tool loaded", "inputOther")
 }
+
+func TestGeminiListLoadExport(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "repo")
+	legacy := filepath.Join(t.TempDir(), "legacy")
+	home := filepath.Join(t.TempDir(), ".gemini")
+	root := filepath.Join(home, "tmp")
+	mustWrite(t, filepath.Join(root, "repo", ".project_root"), work)
+	mustWrite(t, filepath.Join(root, "repo", "chats", "session-2026-11-04T12-36-50bb0982.jsonl"), jsonLines(
+		`{"sessionId":"50bb0982-13e5-428e-8af1-b2a61e8ddbbb","projectHash":"abc","startTime":"2026-11-04T12:36:34.110Z","lastUpdated":"2026-11-04T12:36:34.110Z","kind":"main"}`,
+		`{"id":"u0","timestamp":"2026-11-04T12:36:34.110Z","type":"user","content":[{"text":"<session_context>\nThis is the Gemini CLI.\n</session_context>"}]}`,
+		`{"$set":{"lastUpdated":"2026-11-04T12:36:35.000Z"}}`,
+		`{"id":"u1","timestamp":"2026-11-04T12:37:00.000Z","type":"user","content":[{"text":"what is in dump.go?"}]}`,
+		`{"id":"g1","timestamp":"2026-11-04T12:37:05.000Z","type":"gemini","content":"","thoughts":[],"tokens":{"input":10},"model":"gemini-9-secret"}`,
+		`{"id":"g1","timestamp":"2026-11-04T12:37:05.000Z","type":"gemini","content":"It filters secrets.","thoughts":[{"subject":"Reading","description":"open dump.go"}],"toolCalls":[{"id":"c1","name":"read_file","args":{"path":"dump.go"},"result":[{"functionResponse":{"response":{"output":"package crossmem"}}}],"resultDisplay":"package crossmem","status":"success"}],"tokens":{"input":22991,"output":31,"total":24743},"model":"gemini-9-secret"}`,
+		`{"id":"i1","timestamp":"2026-11-04T12:37:06.000Z","type":"info","content":"Request cancelled."}`,
+	))
+	// An older release: one JSON document, no .project_root, folder named in projects.json.
+	mustWrite(t, filepath.Join(home, "projects.json"), `{"projects":{"`+legacy+`":"legacy"}}`)
+	mustWrite(t, filepath.Join(root, "legacy", "chats", "session-2026-10-01T09-00-aaaabbbb.json"), `{"sessionId":"aaaabbbb-0000-0000-0000-000000000000","startTime":"2026-10-01T09:00:00Z","lastUpdated":"2026-10-01T09:01:00Z","messages":[{"id":"u","timestamp":"2026-10-01T09:00:10Z","type":"user","content":"old question"},{"id":"g","timestamp":"2026-10-01T09:00:20Z","type":"gemini","content":"old answer","model":"gemini-9-secret"}]}`)
+	c := newTestClient(t, map[string]string{"gemini:chats": root})
+
+	sessions, err := c.listSessions(ListOptions{Provider: "gemini", CWD: work, Limit: 10, Questions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].Ref != "gemini:50bb0982-13e5-428e-8af1-b2a61e8ddbbb" || sessions[0].FirstQuestion != "what is in dump.go?" {
+		t.Fatalf("unexpected sessions %#v", sessions)
+	}
+	old, err := c.listSessions(ListOptions{Provider: "gemini", CWD: legacy, Limit: 10})
+	if err != nil || len(old) != 1 || old[0].ID != "aaaabbbb-0000-0000-0000-000000000000" {
+		t.Fatalf("legacy .json chat via projects.json: %#v %v", old, err)
+	}
+	if s, err := c.resolveRef(old[0].Ref); err != nil || s.Path != old[0].Path {
+		t.Fatalf("resolveRef legacy = %#v %v", s, err)
+	}
+
+	recs, _, out := exportFor(t, c, ConvExportOptions{Provider: "gemini", CWD: work})
+	if len(recs) != 1 {
+		t.Fatalf("want 1 record (header, session_context, info dropped), got %d:\n%s", len(recs), out)
+	}
+	r := recs[0]
+	if r.Q != "what is in dump.go?" || r.A != "It filters secrets." || r.Time != "2026-11-04T12:37:00Z" {
+		t.Fatalf("record = %#v", r)
+	}
+	roles := []string{}
+	for _, m := range r.Messages {
+		roles = append(roles, m.Role+":"+m.Name)
+	}
+	if got := strings.Join(roles, ","); got != "user:,thinking:,tool:read_file,tool:result,assistant:" {
+		t.Fatalf("messages = %s (the updated copy of g1 must win, once)", got)
+	}
+	assertNoLeak(t, out, "gemini-9-secret", "session_context", "This is the Gemini CLI", "24743", "tokens", "Request cancelled")
+
+	legacyRecs, _, _ := exportFor(t, c, ConvExportOptions{Provider: "gemini", CWD: legacy})
+	if len(legacyRecs) != 1 || legacyRecs[0].Q != "old question" || legacyRecs[0].A != "old answer" {
+		t.Fatalf("legacy records = %#v", legacyRecs)
+	}
+}

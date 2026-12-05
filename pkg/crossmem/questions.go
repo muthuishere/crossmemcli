@@ -254,6 +254,8 @@ var syntheticPrefixes = []string{
 	"<task-notification>",
 	"<user-prompt-submit-hook>",
 	"<bash-input>",
+	"<session_context>",
+	"<user_info>",
 	"<bash-stdout>",
 	"[Request interrupted",
 	"# AGENTS.md",
