@@ -2,11 +2,14 @@ package crossmem
 
 import (
 	"bufio"
+	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func jsonLines(lines ...string) string {
@@ -260,5 +263,120 @@ func TestGeminiListLoadExport(t *testing.T) {
 	legacyRecs, _, _ := exportFor(t, c, ConvExportOptions{Provider: "gemini", CWD: legacy})
 	if len(legacyRecs) != 1 || legacyRecs[0].Q != "old question" || legacyRecs[0].A != "old answer" {
 		t.Fatalf("legacy records = %#v", legacyRecs)
+	}
+}
+
+func protoTS(secs int64) []byte {
+	inner := binary.AppendUvarint([]byte{0x08}, uint64(secs))
+	inner = append(inner, 0x10)
+	inner = binary.AppendUvarint(inner, 5)
+	out := append([]byte{0x0A}, byte(len(inner)))
+	return append(append(out, inner...), 0x18, 0x04)
+}
+
+func writeAntigravityStore(t *testing.T, dir string, work string) string {
+	t.Helper()
+	summaries := filepath.Join(dir, "conversation_summaries.db")
+	if err := os.MkdirAll(filepath.Join(dir, "conversations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", summaries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, stmt := range []string{
+		`create table conversation_summaries (conversation_id text primary key, title text not null default '', preview text not null default '', step_count integer not null default 0, last_modified_time datetime not null, workspace_uris text not null, agent_name text not null default '', parent_conversation_id text not null default '')`,
+		`create table conversations_fts_content (id integer primary key, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uri := `["file://` + strings.ReplaceAll(work, " ", "%20") + `"]`
+	mustExec := func(q string, args ...any) {
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(`insert into conversation_summaries values (?,?,?,?,?,?,?,?)`, "conv-1", "Fix the loader", "", 6, "2026-12-02 06:21:54.295465+00:00", uri, "secret-agent-name", "")
+	mustExec(`insert into conversation_summaries values (?,?,?,?,?,?,?,?)`, "conv-sub", "", "", 2, "2026-12-02 06:22:00+00:00", uri, "", "conv-1")
+	mustExec(`insert into conversation_summaries values (?,?,?,?,?,?,?,?)`, "conv-empty", "never indexed", "", 0, "2026-12-03 00:00:00+00:00", uri, "", "")
+	user := "first question\nsecond question"
+	agent := "\nfirst answer\n\nsecond answer"
+	// The index row c1 = -1 holds only metadata; real chunks start at 0.
+	mustExec(`insert into conversations_fts_content (c0, c1, c8, c9, c13, c14) values ('conv-1', -1, '', '', '', '')`)
+	mustExec(`insert into conversations_fts_content (c0, c1, c8, c9, c13, c14) values (?, 0, ?, ?, ?, ?)`,
+		"conv-1", "[[0,0],[4,15]]", "[[1,0],[2,1],[3,14],[5,15]]", user, agent)
+	mustExec(`insert into conversations_fts_content (c0, c1, c8, c9, c13, c14) values (?, 0, ?, ?, ?, ?)`,
+		"conv-sub", "[[0,0]]", "[[1,0]]", "sub question", "sub answer")
+
+	steps, err := sql.Open("sqlite", filepath.Join(dir, "conversations", "conv-1.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer steps.Close()
+	if _, err := steps.Exec(`create table steps (idx integer primary key, step_type integer, metadata blob)`); err != nil {
+		t.Fatal(err)
+	}
+	for idx, secs := range []int64{1796181498, 1796181500, 1796181501, 1796181502, 1796181600, 1796181610} {
+		if _, err := steps.Exec(`insert into steps values (?, 14, ?)`, idx, protoTS(secs)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return summaries
+}
+
+func TestAntigravityListLoadExport(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "my repo")
+	summaries := writeAntigravityStore(t, filepath.Join(t.TempDir(), "antigravity-cli"), work)
+	c := newTestClient(t, map[string]string{"antigravity:sqlite-summaries": summaries})
+
+	sessions, err := c.listSessions(ListOptions{Provider: "antigravity", CWD: work, Limit: 10, Questions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 {
+		t.Fatalf("want only the indexed top-level conversation, got %#v", sessions)
+	}
+	s := sessions[0]
+	if s.Ref != "antigravity:conv-1" || s.Workspace != work || s.Title != "Fix the loader" || s.FirstQuestion != "first question" || s.LastQuestion != "second question" {
+		t.Fatalf("unexpected session %#v", s)
+	}
+	if want := time.Date(2026, 12, 2, 6, 21, 54, 295465000, time.UTC); !s.Modified.Equal(want) {
+		t.Fatalf("modified = %v, want %v", s.Modified, want)
+	}
+	withSubs, _ := c.listSessions(ListOptions{Provider: "antigravity", CWD: work, Limit: 10, IncludeSubagents: true})
+	if len(withSubs) != 2 || withSubs[0].Parent != "antigravity:conv-1" {
+		t.Fatalf("subagent listing = %#v", withSubs)
+	}
+	if _, err := c.resolveRef("antigravity:conv-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.resolveRef("antigravity:conv-empty"); err == nil {
+		t.Fatal("a conversation with no indexed text has nothing to load")
+	}
+
+	recs, _, out := exportFor(t, c, ConvExportOptions{Provider: "antigravity", CWD: work})
+	if len(recs) != 2 {
+		t.Fatalf("want 2 records, got %d:\n%s", len(recs), out)
+	}
+	if recs[0].Q != "first question" || recs[0].A != "first answer" || recs[0].Time != "2026-12-02T03:18:18Z" {
+		t.Fatalf("record 0 = %#v", recs[0])
+	}
+	if recs[1].Q != "second question" || recs[1].A != "second answer" || recs[1].Time != "2026-12-02T03:20:00Z" {
+		t.Fatalf("record 1 = %#v (times come from step metadata)", recs[1])
+	}
+	assertNoLeak(t, out, "secret-agent-name")
+}
+
+func TestProtoTimestampField1RejectsGarbage(t *testing.T) {
+	for _, b := range [][]byte{nil, {0x0A}, {0x0A, 0x7F, 0x08}, {0x12, 0x02, 0x08, 0x01}, {0x0A, 0x02, 0x08, 0x05}} {
+		if got := protoTimestampField1(b); !got.IsZero() {
+			t.Fatalf("protoTimestampField1(%x) = %v, want zero", b, got)
+		}
+	}
+	if got := protoTimestampField1(protoTS(1796181498)); got.Unix() != 1796181498 {
+		t.Fatalf("decoded %v", got)
 	}
 }

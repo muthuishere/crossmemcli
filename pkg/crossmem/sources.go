@@ -27,7 +27,7 @@ type sessionSource struct {
 	events func(c *Client, session Session, textOnly bool) []event
 }
 
-var sessionSources = []sessionSource{grokSource, kimiSource, geminiSource}
+var sessionSources = []sessionSource{grokSource, kimiSource, geminiSource, antigravitySource}
 
 func sourceFor(provider string) (sessionSource, bool) {
 	for _, src := range sessionSources {
