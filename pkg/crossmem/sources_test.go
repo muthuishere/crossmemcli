@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -424,4 +425,114 @@ func TestSlimExportMatchesFullWithoutMessages(t *testing.T) {
 		}
 	}
 	assertNoLeak(t, out, "go test ./...", "ok all", "read_file", "list.go")
+}
+
+func TestIncrementalExportMergesWithoutDuplicates(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "repo")
+	kimiRoot := filepath.Join(t.TempDir(), "kimi")
+	writeKimiSession(t, kimiRoot, work, "session_grow", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+work+`"}`)
+	ocPath := filepath.Join(t.TempDir(), "opencode", "opencode.db")
+	mustWriteOpenCodeDB(t, ocPath, true, []ocSession{{id: "ses_old", directory: work, title: "old", updated: 1700000000000, question: "old question", answer: "old answer"}})
+	devinPath := filepath.Join(t.TempDir(), "devin", "sessions.db")
+	mustWriteDevinDB(t, devinPath, work, "sess-devin", "devin question", "devin answer")
+	c := newTestClient(t, map[string]string{"kimi:sessions": kimiRoot, "opencode:sqlite-sessions": ocPath, "devin:sqlite-sessions": devinPath})
+	out := t.TempDir()
+
+	first, err := c.exportConversations(ConvExportOptions{CWD: work, Out: out, Incremental: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Added == nil || *first.Added != first.QAPairs || first.QAPairs < 3 {
+		t.Fatalf("first incremental run must write everything: %#v", first)
+	}
+	state := readExportState(out)
+	if state.IsZero() {
+		t.Fatal("no export-state.json written")
+	}
+
+	// The Kimi session grows by one turn; nothing else changes.
+	wire := filepath.Join(kimiRoot, "wd_repo_abc123", "session_grow", "agents", "main", "wire.jsonl")
+	f, err := os.OpenFile(wire, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(jsonLines(
+		`{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"and the next step?"}],"origin":{"kind":"user"}},"time":1793000009000}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","part":{"type":"text","text":"Export it."}},"time":1793000009500}`,
+	))
+	f.Close()
+	later := time.Now().Add(time.Second)
+	if err := os.Chtimes(wire, later, later); err != nil {
+		t.Fatal(err)
+	}
+	// The OpenCode session grows too, which moves its modified time.
+	db, err := sql.Open("sqlite", ocPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`insert into message values ('ses_old-m9', 'ses_old', 1700000009000, '{"role":"user"}')`,
+		`insert into part values ('ses_old-m9-p', 'ses_old-m9', 'ses_old', 1700000009000, '{"type":"text","text":"follow-up question"}')`,
+		`update session set time_updated = ` + fmt.Sprint(later.UnixMilli()) + ` where id = 'ses_old'`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+
+	second, err := c.exportConversations(ConvExportOptions{CWD: work, Out: out, Incremental: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Sessions != 2 || second.Added == nil || *second.Added != 2 {
+		t.Fatalf("second run: want the two grown sessions and exactly one new pair each, got sessions=%d added=%v", second.Sessions, *second.Added)
+	}
+	recs, _ := readQA(t, filepath.Join(out, "qa.jsonl"))
+	seen := map[string]int{}
+	for _, r := range recs {
+		seen[qaKey(r)]++
+		if seen[qaKey(r)] > 1 {
+			t.Fatalf("duplicate pair after incremental merge: %#v", r)
+		}
+	}
+	if len(recs) != first.QAPairs+2 {
+		t.Fatalf("want the first export plus two new pairs, got %d records", len(recs))
+	}
+	if !readExportState(out).After(state) {
+		t.Fatal("state file was not advanced")
+	}
+
+	// An explicit --since in the future keeps nothing and leaves the file intact.
+	third, err := c.exportConversations(ConvExportOptions{CWD: work, Out: out, Since: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.Sessions != 0 || *third.Added != 0 {
+		t.Fatalf("future cutoff: %#v", third)
+	}
+	if again, _ := readQA(t, filepath.Join(out, "qa.jsonl")); len(again) != len(recs) {
+		t.Fatalf("--since must merge, not replace: %d -> %d records", len(recs), len(again))
+	}
+}
+
+func TestParseSince(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	for in, want := range map[string]time.Time{
+		"2026-12-01T00:00:00Z": time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		"36h":                  now.Add(-36 * time.Hour),
+		"7d":                   now.Add(-7 * 24 * time.Hour),
+		"2w":                   now.Add(-14 * 24 * time.Hour),
+	} {
+		got, err := ParseSince(in, now)
+		if err != nil || !got.Equal(want) {
+			t.Fatalf("ParseSince(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	if got, err := ParseSince("2026-12-01", now); err != nil || got.Format("2006-01-02") != "2026-12-01" {
+		t.Fatalf("date form = %v %v", got, err)
+	}
+	if _, err := ParseSince("yesterday", now); err == nil {
+		t.Fatal("want an error for an unparseable cutoff")
+	}
 }

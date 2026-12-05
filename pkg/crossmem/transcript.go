@@ -469,8 +469,14 @@ func (c *Client) devinEvents(sessionID string, textOnly bool) []event {
 		return nil
 	}
 	defer db.Close()
+	// created_at is each node's own time; older stores without the column
+	// fall back to the session's.
+	createdAt := "0"
+	if c.hasColumn(db, "message_nodes", "created_at") {
+		createdAt = "coalesce(created_at, 0)"
+	}
 	rows, err := withRetry(c.log, "query devin events", func() (*sql.Rows, error) {
-		query := `select chat_message from message_nodes where session_id = ?`
+		query := `select chat_message, ` + createdAt + ` from message_nodes where session_id = ?`
 		if textOnly {
 			query += ` and json_extract(chat_message, '$.role') in ('user', 'assistant')`
 		}
@@ -484,21 +490,23 @@ func (c *Client) devinEvents(sessionID string, textOnly bool) []event {
 	var events []event
 	for rows.Next() {
 		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var created int64
+		if err := rows.Scan(&raw, &created); err != nil {
 			continue
 		}
 		var obj map[string]any
 		if json.Unmarshal([]byte(raw), &obj) != nil {
 			continue
 		}
+		at := unixFlexible(created)
 		role := stringValue(obj["role"])
 		if role != "user" && role != "assistant" {
 			if name := stringValue(obj["tool"]); name != "" {
-				events = append(events, event{kind: "tool", name: name, text: rawString(jsonRaw(obj["content"]))})
+				events = append(events, event{kind: "tool", name: name, text: rawString(jsonRaw(obj["content"])), at: at})
 			}
 			continue
 		}
-		events = append(events, contentEvents(role, jsonRaw(obj["content"]), time.Time{})...)
+		events = append(events, contentEvents(role, jsonRaw(obj["content"]), at)...)
 	}
 	return events
 }
@@ -513,8 +521,12 @@ func (c *Client) copilotCLIEvents(sessionID string) []event {
 		return nil
 	}
 	defer db.Close()
+	stamp := "''"
+	if c.hasColumn(db, "turns", "timestamp") {
+		stamp = "coalesce(timestamp, '')"
+	}
 	rows, err := withRetry(c.log, "query copilot-cli events", func() (*sql.Rows, error) {
-		return db.Query(`select user_message, assistant_response from turns where session_id = ? order by turn_index`, sessionID)
+		return db.Query(`select user_message, assistant_response, `+stamp+` from turns where session_id = ? order by turn_index`, sessionID)
 	})
 	if err != nil {
 		c.log.debugf("copilot-cli events query session=%q err=%q", sessionID, err)
@@ -524,14 +536,16 @@ func (c *Client) copilotCLIEvents(sessionID string) []event {
 	var events []event
 	for rows.Next() {
 		var user, assistant sql.NullString
-		if err := rows.Scan(&user, &assistant); err != nil {
+		var stamp string
+		if err := rows.Scan(&user, &assistant, &stamp); err != nil {
 			continue
 		}
+		at := parseStamp(stamp)
 		if text := strings.TrimSpace(user.String); text != "" && !isSyntheticText(text) {
-			events = append(events, event{kind: "user", text: text})
+			events = append(events, event{kind: "user", text: text, at: at})
 		}
 		if text := strings.TrimSpace(assistant.String); text != "" {
-			events = append(events, event{kind: "assistant", text: text})
+			events = append(events, event{kind: "assistant", text: text, at: at})
 		}
 	}
 	return events
@@ -557,7 +571,7 @@ func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string, textOnly 
 	}
 	defer db.Close()
 	rows, err := withRetry(c.log, "query opencode events", func() (*sql.Rows, error) {
-		query := `select m.data, p.data from part p join message m on m.id = p.message_id where p.session_id = ?`
+		query := `select m.data, p.data, m.time_created from part p join message m on m.id = p.message_id where p.session_id = ?`
 		if textOnly {
 			// Tool parts carry whole command outputs; a text-only read never
 			// pulls them out of the database.
@@ -573,9 +587,11 @@ func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string, textOnly 
 	var events []event
 	for rows.Next() {
 		var messageData, partData string
-		if err := rows.Scan(&messageData, &partData); err != nil {
+		var created int64
+		if err := rows.Scan(&messageData, &partData, &created); err != nil {
 			continue
 		}
+		at := unixFlexible(created)
 		var part map[string]any
 		if json.Unmarshal([]byte(partData), &part) != nil {
 			continue
@@ -596,7 +612,7 @@ func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string, textOnly 
 			if role != "user" && role != "assistant" {
 				role = "assistant"
 			}
-			events = append(events, event{kind: role, text: text})
+			events = append(events, event{kind: role, text: text, at: at})
 		case "tool":
 			name := stringValue(part["tool"])
 			if name == "" {
@@ -612,14 +628,14 @@ func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string, textOnly 
 				output = state["output"]
 			}
 			if text := rawString(jsonRaw(input)); text != "" || name != "" {
-				events = append(events, event{kind: "tool", name: name, text: text})
+				events = append(events, event{kind: "tool", name: name, text: text, at: at})
 			}
 			if text := rawString(jsonRaw(output)); text != "" {
-				events = append(events, event{kind: "tool", name: "result", text: text})
+				events = append(events, event{kind: "tool", name: "result", text: text, at: at})
 			}
 		case "reasoning", "thinking":
 			if text := strings.TrimSpace(stringValue(part["text"])); text != "" {
-				events = append(events, event{kind: "thinking", text: text})
+				events = append(events, event{kind: "thinking", text: text, at: at})
 			}
 		}
 	}

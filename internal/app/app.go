@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/muthuishere/crossmemcli/internal/version"
 	"github.com/muthuishere/crossmemcli/pkg/crossmem"
@@ -173,6 +174,10 @@ Options:
   --limit <number>                        max sessions (default: all)
   --slim                                  q, a, folder and time only: no messages, and tool output
                                           and thinking are never read from the stores (fast)
+  --since <time>                          only sessions active since an RFC 3339 time, a YYYY-MM-DD
+                                          date, or an age (24h, 7d); merges into an existing qa.jsonl
+  --incremental                           daily sync: --since comes from <out>/export-state.json,
+                                          which is advanced after each successful run
   --json                                  print the result as JSON
   -h, --help                              display help for command
 
@@ -487,7 +492,13 @@ func runExport(args []string, stdout io.Writer) error {
 	jsonOut := fs.Bool("json", false, "print the result as JSON")
 	limit := fs.Int("limit", 0, "max sessions")
 	slim := fs.Bool("slim", false, "questions and answers only, no messages")
+	sinceFlag := fs.String("since", "", "only sessions active since this time")
+	incremental := fs.Bool("incremental", false, "use and update <out>/export-state.json")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	since, err := crossmem.ParseSince(*sinceFlag, time.Now())
+	if err != nil {
 		return err
 	}
 	if positional == "" && fs.NArg() > 0 {
@@ -495,11 +506,13 @@ func runExport(args []string, stdout io.Writer) error {
 	}
 	sp := startSpinner(os.Stderr, "Exporting conversations…")
 	conv, err := crossmem.ExportConversations(crossmem.ConvExportOptions{
-		Out:      *out,
-		Provider: *provider,
-		CWD:      positional,
-		Limit:    *limit,
-		Slim:     *slim,
+		Out:         *out,
+		Provider:    *provider,
+		CWD:         positional,
+		Limit:       *limit,
+		Slim:        *slim,
+		Since:       since,
+		Incremental: *incremental,
 	})
 	sp.Stop()
 	if err != nil {

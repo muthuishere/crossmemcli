@@ -9,8 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -46,6 +49,73 @@ type ConvExportOptions struct {
 	// Slim writes question, answer, folder and time only — no messages — and
 	// reads only user and assistant text from the stores.
 	Slim bool
+	// Since keeps only sessions with activity at or after this time. The
+	// sessions it keeps are exported whole and merged into an existing
+	// qa.jsonl in Out, so pairs already there are not written twice.
+	Since time.Time
+	// Incremental reads Since from the state file in Out (export-state.json)
+	// and, after a successful run, records this run's start time there, so a
+	// daily sync exports only what changed since the last one. An explicit
+	// Since wins over the stored one.
+	Incremental bool
+}
+
+const exportStateName = "export-state.json"
+
+type exportState struct {
+	LastExport string `json:"lastExport"`
+}
+
+// ParseSince reads an export cutoff: an RFC 3339 time, a date (YYYY-MM-DD,
+// local midnight), or an age before now such as 36h, 7d or 2w.
+func ParseSince(value string, now time.Time) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, nil
+	}
+	if t, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return t, nil
+	}
+	if t, err := time.ParseInLocation("2006-01-02", value, time.Local); err == nil {
+		return t, nil
+	}
+	if n := len(value); n > 1 {
+		unit := map[byte]time.Duration{'d': 24 * time.Hour, 'w': 7 * 24 * time.Hour}[value[n-1]]
+		if unit > 0 {
+			if count, err := strconv.Atoi(value[:n-1]); err == nil && count >= 0 {
+				return now.Add(-time.Duration(count) * unit), nil
+			}
+		}
+	}
+	if d, err := time.ParseDuration(value); err == nil && d >= 0 {
+		return now.Add(-d), nil
+	}
+	return time.Time{}, fmt.Errorf("--since %q: want an RFC 3339 time, a YYYY-MM-DD date, or an age like 24h / 7d", value)
+}
+
+func readExportState(out string) time.Time {
+	data, err := os.ReadFile(filepath.Join(out, exportStateName))
+	if err != nil {
+		return time.Time{}
+	}
+	var st exportState
+	if json.Unmarshal(data, &st) != nil {
+		return time.Time{}
+	}
+	return parseStamp(st.LastExport)
+}
+
+func writeExportState(out string, at time.Time) error {
+	data, err := json.MarshalIndent(exportState{LastExport: at.UTC().Format(time.RFC3339Nano)}, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(out, exportStateName)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // ConvExportResult is what conversation export wrote.
@@ -54,6 +124,10 @@ type ConvExportResult struct {
 	Sessions int    `json:"sessions"`
 	QAPairs  int    `json:"qaPairs"`
 	QAFile   string `json:"qaFile"`
+	// Since is the cutoff used, when the export was limited to recent
+	// activity; Added is how many of QAPairs were new to the existing file.
+	Since string `json:"since,omitempty"`
+	Added *int   `json:"added,omitempty"`
 }
 
 // exportConversations writes one qa.jsonl of full Q&A across sessions. Workers
@@ -77,6 +151,12 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 		return ConvExportResult{}, err
 	}
 
+	runStart := time.Now()
+	since := opts.Since
+	if since.IsZero() && opts.Incremental {
+		since = readExportState(out)
+	}
+
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = allSessionsLimit
@@ -90,9 +170,22 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 	if err != nil {
 		return ConvExportResult{}, err
 	}
+	if !since.IsZero() {
+		// Sessions are newest first, so the ones with activity since the cutoff
+		// are a prefix of the list.
+		kept := sessions[:0]
+		for _, s := range sessions {
+			if !s.Modified.Before(since) {
+				kept = append(kept, s)
+			}
+		}
+		sessions = kept
+	}
+	merge := !since.IsZero() || opts.Incremental
 
 	qaPath := filepath.Join(out, qaJSONLName)
-	tmpPath := qaPath + ".tmp"
+	// Not qaPath+".tmp": that is the name mergeQAFile writes through.
+	tmpPath := qaPath + ".export.tmp"
 	_ = os.Remove(tmpPath)
 	file, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -167,17 +260,34 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 		_ = os.Remove(tmpPath)
 		return ConvExportResult{}, err
 	}
-	if err := os.Rename(tmpPath, qaPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return ConvExportResult{}, err
-	}
-
-	return ConvExportResult{
+	result := ConvExportResult{
 		Out:      out,
 		Sessions: len(sessions),
 		QAPairs:  int(pairs.Load()),
 		QAFile:   qaPath,
-	}, nil
+	}
+	if merge {
+		// An incremental run adds to what earlier runs wrote instead of
+		// replacing it; pairs already in the file are skipped by key.
+		added, err := mergeQAFile(tmpPath, qaPath)
+		_ = os.Remove(tmpPath)
+		if err != nil {
+			return ConvExportResult{}, err
+		}
+		result.Added = &added
+	} else if err := os.Rename(tmpPath, qaPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return ConvExportResult{}, err
+	}
+	if !since.IsZero() {
+		result.Since = since.UTC().Format(time.RFC3339)
+	}
+	if opts.Incremental {
+		if err := writeExportState(out, runStart); err != nil {
+			return ConvExportResult{}, err
+		}
+	}
+	return result, nil
 }
 
 // ConvImportOptions configures ImportConversations.
