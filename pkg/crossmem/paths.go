@@ -85,6 +85,7 @@ var storeDefinitions = []storeDefinition{
 	{"devin", "sqlite-sessions", devinSessionDBCandidates, true, "Devin session database. One sessions.db holds every session, whether driven from the CLI or the desktop app's ACP connector. $DEVIN_DB_PATH / $DEVIN_HOME win when set; the Windows default is %APPDATA%\\devin\\cli."},
 	{"devin", "cli-logs", under(devinCLIRoots, "logs"), false, "Devin CLI logs. Session content primarily lives in sessions.db."},
 	{"opencode", "sqlite-sessions", under(appDataRoots("opencode"), "opencode*.db"), true, "OpenCode SQLite session DB (also opencode-dev.db / opencode-local.db)."},
+	{"grok", "sessions", []string{"~/.grok/sessions"}, true, "Grok CLI sessions: one folder per session (summary.json, chat_history.jsonl, rewind_points.jsonl) under the URL-encoded working directory. Home-relative on every OS; auth.json beside it is never read."},
 }
 
 func under(roots []string, leaf string) []string {

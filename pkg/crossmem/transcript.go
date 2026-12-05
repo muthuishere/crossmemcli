@@ -18,10 +18,13 @@ type event struct {
 }
 
 func (c *Client) sessionQA(session Session) []QARecord {
-	return qaPairs(c.sessionEvents(session), session)
+	return qaPairs(c.sessionEvents(session, false), session)
 }
 
-func (c *Client) sessionEvents(session Session) []event {
+func (c *Client) sessionEvents(session Session, textOnly bool) []event {
+	if src, ok := sourceFor(session.Provider); ok {
+		return src.events(c, session, textOnly)
+	}
 	switch session.Provider {
 	case "devin":
 		return c.devinEvents(session.ID)
@@ -276,7 +279,14 @@ func copilotEvents(obj map[string]any) []event {
 }
 
 func qaPairs(events []event, session Session) []QARecord {
-	fallback := session.Modified.UTC()
+	// A turn the store did not timestamp takes the time of the turn before it,
+	// or the session's start: both are stable as the session grows, unlike its
+	// modified time, so re-exporting a session keys its old turns the same way.
+	fallback := session.created
+	if fallback.IsZero() {
+		fallback = session.Modified
+	}
+	fallback = fallback.UTC()
 	var pairs []QARecord
 	var current *QARecord
 	flush := func() {
@@ -294,6 +304,8 @@ func qaPairs(events []event, session Session) []QARecord {
 		flush()
 		if at.IsZero() {
 			at = fallback
+		} else {
+			fallback = at
 		}
 		current = &QARecord{
 			SessionID: session.ID,

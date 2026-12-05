@@ -70,6 +70,18 @@ func (c *Client) listSessions(opts ListOptions) ([]Session, error) {
 		}
 	}
 
+	for _, src := range sessionSources {
+		if opts.Provider != "all" && opts.Provider != src.provider {
+			continue
+		}
+		found, err := src.list(c, queryLimit, folders, opts.IncludeSubagents)
+		if err != nil {
+			c.log.debugf("list %s err=%q", src.provider, err)
+			continue
+		}
+		sessions = append(sessions, found...)
+	}
+
 	if err := c.canceled(); err != nil {
 		return nil, err
 	}

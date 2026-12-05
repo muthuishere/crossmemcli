@@ -103,7 +103,7 @@ func (c *Client) Transcript(ctx context.Context, ref string) (Transcript, error)
 	if err != nil {
 		return Transcript{}, err
 	}
-	raw := cc.sessionEvents(session)
+	raw := cc.sessionEvents(session, false)
 	if err := cc.canceled(); err != nil {
 		return Transcript{}, err
 	}

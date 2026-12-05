@@ -50,6 +50,9 @@ func (c *Client) sessionQuestions(session Session) (string, string) {
 	case "copilot-cli":
 		return c.copilotCLIQuestions(session.ID)
 	default:
+		if src, ok := sourceFor(session.Provider); ok {
+			return c.sourceQuestions(src, session)
+		}
 		return c.jsonlQuestions(session.Path, session.Provider)
 	}
 }

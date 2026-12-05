@@ -79,6 +79,12 @@ func (c *Client) resolveRef(ref string) (Session, error) {
 			return Session{}, err
 		}
 		session = s
+	} else if src, id, ok := sourceForRef(ref); ok {
+		s, err := src.load(c, id)
+		if err != nil {
+			return Session{}, err
+		}
+		session = s
 	} else {
 		abs, err := filepath.Abs(expandHome(ref))
 		if err != nil {
@@ -135,6 +141,10 @@ func (c *Client) computePreviews(sessions []Session, maxChars int) []string {
 			case "copilot-cli":
 				out[i] = c.copilotCLIPreview(s.ID, maxChars)
 			default:
+				if src, ok := sourceFor(s.Provider); ok {
+					out[i] = c.sourcePreview(src, s, maxChars)
+					return
+				}
 				out[i] = c.jsonlPreview(s.Path, s.Provider, maxChars, previewLines)
 			}
 		}(i)

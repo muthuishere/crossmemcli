@@ -82,7 +82,7 @@ your own live session just hands you back the context you already have. Pass
 --include-current to see it.
 
 Options:
-  --provider <name>                       claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       claude, codex, copilot, copilot-cli, devin, opencode, grok, or all (default: all)
   --folder <path>                         only show sessions whose working directory is this folder
   --limit <number>                        maximum sessions to print (default: 50)
   --include-current                       also show the session this process is running inside
@@ -106,7 +106,7 @@ history and references active repo instruction files; the consuming agent decide
 to summarize or request more context.
 
 Options:
-  --provider <name>                       claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       claude, codex, copilot, copilot-cli, devin, opencode, grok, or all (default: all)
   --limit <number>                        maximum sessions to include (default: 10)
   --mode <summary|full>                   excerpt size (default: defaults.mode from config, else summary)
   --full                                  shorthand for --mode full
@@ -140,7 +140,7 @@ Files:
   sources.json                            discovered store and instruction metadata
 
 Options:
-  --provider <name>                       claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       claude, codex, copilot, copilot-cli, devin, opencode, grok, or all (default: all)
   --limit <number>                        maximum sessions to include (default: 10)
   --mode <summary|full>                   excerpt size (default: defaults.mode from config, else summary)
   --full                                  shorthand for --mode full
@@ -169,7 +169,7 @@ This is the only export format. ` + "`import`" + ` reads the same qa.jsonl back.
 
 Options:
   --out <dir>                             output directory (default: <folder>/.crossmem, else dumpDir / ~/.assets/convdump)
-  --provider <name>                       claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       claude, codex, copilot, copilot-cli, devin, opencode, grok, or all (default: all)
   --limit <number>                        max sessions (default: all)
   --json                                  print the result as JSON
   -h, --help                              display help for command

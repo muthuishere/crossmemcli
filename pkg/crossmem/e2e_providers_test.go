@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-// TestE2EClaudeCodexDevinAndGrokGap is the provider contract: Claude, Codex,
-// and Devin can be listed, loaded, and exported as nameless Q&A from isolated
-// fixtures. Grok is not a provider — ~/.grok/sessions exists on this machine
-// but crossmem does not read it yet.
-func TestE2EClaudeCodexDevinAndGrokGap(t *testing.T) {
+// TestE2EClaudeCodexDevin is the provider contract: Claude, Codex, and Devin
+// can be listed, loaded, and exported as nameless Q&A from isolated fixtures.
+// Grok, Kimi, Gemini and Antigravity have their own fixture tests in
+// sources_test.go.
+func TestE2EClaudeCodexDevin(t *testing.T) {
 	workspace := filepath.Join(t.TempDir(), "work", "repo")
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		t.Fatal(err)
@@ -51,8 +51,8 @@ func TestE2EClaudeCodexDevinAndGrokGap(t *testing.T) {
 			t.Fatalf("Providers() missing %q: %v", want, names)
 		}
 	}
-	if containsString(names, "grok") {
-		t.Fatal("Providers() unexpectedly includes grok; update this test if support shipped")
+	if !containsString(names, "grok") {
+		t.Fatalf("Providers() missing grok: %v", names)
 	}
 
 	sessions, err := ListSessions(ListOptions{Provider: "all", CWD: workspace, Limit: 20, Questions: true, IncludeCurrent: true})
