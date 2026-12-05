@@ -1,6 +1,6 @@
 ---
 name: crossmem-loader
-description: Portable agent memory for a folder, via the crossmem CLI — it reads the local session stores of Claude Code, Codex, Devin (CLI and desktop), Copilot (VS Code and CLI), and OpenCode. Use it FIRST, before listing or reading files, for (1) RESUMING — pick up where I left off, resume, continue where I was, what was I doing here, where did I leave off, catch me up on this folder, load context, load my last session, resume from another agent/tool, I hit a usage limit in Codex/Claude, import Claude/Codex/Devin/Copilot/OpenCode memory; (2) PERSISTING — save this context, write a context file, commit the context, so the next session doesn't re-pay for this; (3) EXPORT / IMPORT — export all sessions as Q&A jsonl, import qa.jsonl, training corpus, RAG corpus, dump every conversation, no model names, carry conversations to another machine; (4) DIAGNOSING — crossmem can't see my Codex/Devin sessions, no sessions found, where does it look for X, my tool keeps its sessions somewhere else.
+description: Portable agent memory for a folder, via the crossmem CLI — it reads the local session stores of Claude Code, Codex, Devin (CLI and desktop), Copilot (VS Code and CLI), OpenCode, Grok, Kimi Code, the Gemini CLI, and the Antigravity CLI. Use it FIRST, before listing or reading files, for (1) RESUMING — pick up where I left off, resume, continue where I was, what was I doing here, where did I leave off, catch me up on this folder, load context, load my last session, resume from another agent/tool, I hit a usage limit in Codex/Claude, import Claude/Codex/Devin/Copilot/OpenCode/Grok/Kimi/Gemini/Antigravity memory; (2) PERSISTING — save this context, write a context file, commit the context, so the next session doesn't re-pay for this; (3) EXPORT / IMPORT — export all sessions as Q&A jsonl, import qa.jsonl, training corpus, RAG corpus, dump every conversation, no model names, carry conversations to another machine; (4) DIAGNOSING — crossmem can't see my Codex/Devin sessions, no sessions found, where does it look for X, my tool keeps its sessions somewhere else.
 ---
 
 # CrossMem
@@ -40,7 +40,8 @@ crossmem list . --limit 5
 `lastQuestion`. Add `--provider codex` when they name a tool.
 
 The `ref` is the handle you pass to `load`: a transcript path, or
-`devin:<id>` / `opencode:<id>` / `copilot-cli:<id>`.
+`devin:<id>` / `opencode:<id>` / `copilot-cli:<id>` / `grok:<id>` / `kimi:<id>` /
+`gemini:<id>` / `antigravity:<id>`.
 
 If the folder is a git worktree, sessions from the repository's other checkouts (the
 main repo, sibling worktrees) are listed too — that is usually where the work being
@@ -53,7 +54,8 @@ the user did, not every helper it ran. Pass `--subagents` only when they ask abo
 
 **The session you are in right now is already excluded** — crossmem detects it from
 the agent's own session id, automatically for Claude Code, the Devin CLI, and Codex
-(`--include-current` brings it back). Copilot and OpenCode export no session id, so
+(`--include-current` brings it back). Copilot, OpenCode, Grok, Kimi, Gemini and
+Antigravity export no session id crossmem reads, so
 inside one of those the newest row may be this very conversation — skip it.
 
 **2. Show them, then ask. Never auto-load.**
@@ -135,4 +137,6 @@ for; `load` and `update` already embed it in their bundles.
 
 Never read credential files, `*.env`, auth databases, or `vault/` directories.
 `export` / `import` write a nameless `qa.jsonl` (no agent, no model, no tokens).
+`export --slim` leaves out the `messages` field; `--since` / `--incremental` export only
+what changed and merge it into the existing file.
 Never paste a secret value into loaded context, and never echo one into a brief.

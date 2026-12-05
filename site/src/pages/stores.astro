@@ -43,10 +43,14 @@ const snip0 = `{
     <tr><td>Copilot CLI</td><td><code>~/.copilot/session-store.db</code></td><td>SQLite</td></tr>
     <tr><td>Devin (CLI + desktop)</td><td><code>~/.local/share/devin/cli/sessions.db</code></td><td>SQLite</td></tr>
     <tr><td>OpenCode</td><td><code>&lt;opencode-data&gt;/opencode*.db</code></td><td>SQLite</td></tr>
+    <tr><td>Grok CLI</td><td><code>~/.grok/sessions/&lt;encoded-cwd&gt;/&lt;id&gt;/chat_history.jsonl</code></td><td>JSONL + summary.json</td></tr>
+    <tr><td>Kimi Code CLI</td><td><code>~/.kimi-code/sessions/&lt;workspace&gt;/session_&lt;id&gt;/agents/main/wire.jsonl</code></td><td>JSONL event log + state.json</td></tr>
+    <tr><td>Gemini CLI</td><td><code>~/.gemini/tmp/&lt;project&gt;/chats/session-*.jsonl</code></td><td>JSONL journal</td></tr>
+    <tr><td>Antigravity CLI</td><td><code>~/.gemini/antigravity-cli/conversation_summaries.db</code></td><td>SQLite (search index; text only)</td></tr>
   </table>
   <p>Claude encodes the working directory into a project directory name; every VS Code fork records it in <code>workspaceStorage/&lt;id&gt;/workspace.json</code>; the SQLite stores keep it in a column. Either way, a session is matched to a folder by the <strong>real cwd it recorded</strong>, so a folder whose name contains a dash still resolves correctly.</p>
   <div class="note"><p><strong>The Devin desktop app has no separate store.</strong> It drives the Devin CLI through an ACP connector, so every session — desktop or terminal-driven — lands in the one <code>sessions.db</code> under the <code>devin</code> provider. A <code>devin-gui</code> provider and an encrypted Cascade store were both removed once this was verified against a real install. <a href="https://github.com/muthuishere/crossmemcli/blob/main/docs/adr/2-devin-single-sessions-db.md">ADR 2</a>.</p></div>
-  <p class="mut">Devin's <code>~/.local/share/devin/credentials.toml</code> sits right beside the session database and is <strong>deliberately never read</strong>. Nor is any sibling <code>auth.json</code>, <code>auth.db</code> or credential table.</p>
+  <p class="mut">Devin's <code>~/.local/share/devin/credentials.toml</code> sits right beside the session database and is <strong>deliberately never read</strong>. Nor is any sibling <code>auth.json</code>, <code>auth.db</code> or credential table. For Grok and Kimi only the <code>sessions</code> folder is the store, so <code>~/.grok/auth.json</code> and <code>~/.kimi-code/oauth</code> / <code>credentials</code> are never walked.</p>
 </section>
 
 <section id="platforms">
@@ -57,7 +61,7 @@ const snip0 = `{
     <tr><td><code>&lt;opencode-data&gt;</code></td><td><code>~/.local/share/opencode</code></td><td><code>~/.local/share/opencode</code></td><td><code>%APPDATA%\opencode</code></td></tr>
     <tr><td><code>&lt;code-user&gt;</code></td><td><code>~/Library/Application Support/Code/User</code></td><td><code>~/.config/Code/User</code></td><td><code>%APPDATA%\Code\User</code></td></tr>
   </table>
-  <p>Claude Code, Codex and the Copilot CLI use the same <code>~</code>-relative path on every platform. <code>%LOCALAPPDATA%</code> and <code>$XDG_DATA_HOME</code> are checked too.</p>
+  <p>Claude Code, Codex, the Copilot CLI, Grok, Kimi Code, the Gemini CLI and the Antigravity CLI use the same <code>~</code>-relative path on every platform. <code>%LOCALAPPDATA%</code> and <code>$XDG_DATA_HOME</code> are checked too.</p>
   <h3>Environment variables that win</h3>
   <table>
     <tr><th>Variable</th><th>Effect</th></tr>

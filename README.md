@@ -4,7 +4,7 @@
 
 Portable context memory across local agent tools. Hit a limit in one tool, resume in another.
 
-`crossmem` reads the session stores Claude Code, Codex, Devin, Copilot (VS Code and CLI) and OpenCode already keep on your disk, and hands the next agent a clean brief. Local reads only, no telemetry.
+`crossmem` reads the session stores Claude Code, Codex, Devin, Copilot (VS Code and CLI), OpenCode, Grok, Kimi Code, the Gemini CLI and the Antigravity CLI already keep on your disk, and hands the next agent a clean brief. Local reads only, no telemetry.
 
 **Docs: [muthuishere.github.io/crossmemcli](https://muthuishere.github.io/crossmemcli/)** — [CLI reference](https://muthuishere.github.io/crossmemcli/cli) · [the agent skill](https://muthuishere.github.io/crossmemcli/skill) · [stores & config](https://muthuishere.github.io/crossmemcli/stores)
 
@@ -34,7 +34,9 @@ crossmem help <command>
 
 Repo instruction files (`AGENTS.md`, `CLAUDE.md`, `.agents/AGENTS.md`, `.claude/CLAUDE.md`) are **authoritative**; transcripts are **context only**. Credential files, auth DBs, `*.env` and `vault/` are never read — including in `sync` dumps.
 
-`export` writes one `qa.jsonl` of every question, answer and the tools in between, with no agent name, no model name and no tokens; `import` reads it back.
+`export` writes one `qa.jsonl` of every question, answer and the tools in between, with no agent name, no model name and no tokens; `import` reads it back. `--slim` drops the `messages` field (question, answer, folder and time only) and never reads tool output, so it is the cheap path. `--since 7d` (or a date) exports only sessions active since then and merges into the existing `qa.jsonl` without duplicates; `--incremental` keeps that cutoff in `<out>/export-state.json` for a daily sync.
+
+Two limits: Antigravity CLI exports question and answer text only, with no tool calls, because its step payloads are an undocumented protobuf and crossmem reads the text from the CLI's search index instead. A Grok session that was compacted exports only the turns after the compaction, plus the summary Grok kept.
 
 ## As a Go library
 

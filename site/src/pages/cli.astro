@@ -55,7 +55,7 @@ crossmem list --provider claude --limit 20
 crossmem list /path/to/repo --json</code></pre>
   <table>
     <tr><th>Flag</th><th>Meaning</th></tr>
-    <tr><td><code>--provider &lt;name&gt;</code></td><td><code>claude</code>, <code>codex</code>, <code>copilot</code>, <code>copilot-cli</code>, <code>devin</code>, <code>opencode</code>, or <code>all</code> (default)</td></tr>
+    <tr><td><code>--provider &lt;name&gt;</code></td><td><code>claude</code>, <code>codex</code>, <code>copilot</code>, <code>copilot-cli</code>, <code>devin</code>, <code>opencode</code>, <code>grok</code>, <code>kimi</code>, <code>gemini</code>, <code>antigravity</code>, or <code>all</code> (default)</td></tr>
     <tr><td><code>--folder &lt;path&gt;</code></td><td>only sessions whose working directory is this folder</td></tr>
     <tr><td><code>--limit &lt;n&gt;</code></td><td>maximum sessions to print (default 50)</td></tr>
     <tr><td><code>--include-current</code></td><td>also show the session this process is running inside</td></tr>
@@ -79,7 +79,7 @@ crossmem load --session devin:1a2b3c --full
 crossmem load . --out .crossmem/context.md</code></pre>
   <table>
     <tr><th>Flag</th><th>Meaning</th></tr>
-    <tr><td><code>--session &lt;ref&gt;</code></td><td>load one session by its handle from <code>list</code> — a transcript path, or <code>devin:</code>/<code>opencode:</code>/<code>copilot-cli:&lt;id&gt;</code></td></tr>
+    <tr><td><code>--session &lt;ref&gt;</code></td><td>load one session by its handle from <code>list</code> — a transcript path, or <code>devin:</code>/<code>opencode:</code>/<code>copilot-cli:</code>/<code>grok:</code>/<code>kimi:</code>/<code>gemini:</code>/<code>antigravity:&lt;id&gt;</code></td></tr>
     <tr><td><code>--mode &lt;summary|full&gt;</code></td><td>excerpt size; <code>--full</code> is shorthand for <code>--mode full</code></td></tr>
     <tr><td><code>--limit &lt;n&gt;</code></td><td>maximum sessions to include (default 10)</td></tr>
     <tr><td><code>--provider &lt;name&gt;</code></td><td>restrict to one tool</td></tr>
@@ -117,10 +117,19 @@ crossmem update /path/to/repo --provider claude --limit 5 --full</code></pre>
   <p>Writes one <code>qa.jsonl</code> of every question, the full answer, and everything that happened in between — tools, results, thinking. <strong>No agent name, no model name, no tokens.</strong> This is the only export format, and <code>import</code> reads the same file back.</p>
 <pre><code>crossmem export .                    # this folder → .crossmem/qa.jsonl
 crossmem export --out ~/conversations # whole machine
-crossmem export --provider claude --json</code></pre>
+crossmem export --provider claude --json
+crossmem export --slim                # q, a, folder, time only
+crossmem export --incremental --out ~/conversations   # daily sync</code></pre>
   <p>Each line:</p>
 <pre><code>{snip0}</code></pre>
   <p class="mut">Reach for it when you want a training corpus, a RAG corpus, or to carry conversations to another machine. <code>--out</code> is a destination <em>directory</em>.</p>
+  <table>
+    <tr><th>Flag</th><th>Meaning</th></tr>
+    <tr><td><code>--slim</code></td><td>question, answer, folder and time only, with no <code>messages</code> field. Tool output and thinking are never read from the stores, so this is the cheap path.</td></tr>
+    <tr><td><code>--since &lt;time&gt;</code></td><td>only sessions active since an RFC 3339 time, a <code>YYYY-MM-DD</code> date, or an age (<code>24h</code>, <code>7d</code>). Merges into an existing <code>qa.jsonl</code>; pairs already there are skipped.</td></tr>
+    <tr><td><code>--incremental</code></td><td>takes the cutoff from <code>&lt;out&gt;/export-state.json</code> and advances it after each successful run</td></tr>
+  </table>
+  <p class="mut">Antigravity CLI exports question and answer text only, with no tool calls. A compacted Grok session exports the turns after the compaction plus Grok's own summary of the earlier ones.</p>
 </section>
 
 <section id="import">

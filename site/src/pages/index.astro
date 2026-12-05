@@ -4,7 +4,7 @@ import Term from '../components/Term.astro';
 import Card from '../components/Card.astro';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-const tools = ['Claude Code', 'Codex', 'Devin', 'Copilot · VS Code', 'Copilot · CLI', 'OpenCode'];
+const tools = ['Claude Code', 'Codex', 'Devin', 'Copilot · VS Code', 'Copilot · CLI', 'OpenCode', 'Grok', 'Kimi Code', 'Gemini CLI', 'Antigravity CLI'];
 
 const demo = `$ crossmem list . --limit 3
 1. claude · 15 hours ago · export conversations as q&a
@@ -34,7 +34,7 @@ const adrs = [
 <Base
   page="index"
   title="crossmem — portable context across your agent tools"
-  description="A local-first CLI and an agent skill that make your context portable across Claude Code, Codex, Devin, Copilot and OpenCode.">
+  description="A local-first CLI and an agent skill that make your context portable across Claude Code, Codex, Devin, Copilot, OpenCode, Grok, Kimi, Gemini and Antigravity.">
 
 <section class="hero">
   <h1>Stop re-explaining your work to the next agent.</h1>
@@ -90,7 +90,7 @@ const adrs = [
     <li>
       <h3>Load the one you picked</h3>
       <pre><code>crossmem load --session &lt;ref&gt; --full</code></pre>
-      <p class="mut">The ref is the handle from <code>list</code> — a transcript path, or <code>devin:&lt;id&gt;</code> / <code>opencode:&lt;id&gt;</code> / <code>copilot-cli:&lt;id&gt;</code>. Loading is identical whether that session lived in a JSONL file or a database.</p>
+      <p class="mut">The ref is the handle from <code>list</code> — a transcript path, or <code>devin:&lt;id&gt;</code> / <code>opencode:&lt;id&gt;</code> / <code>copilot-cli:&lt;id&gt;</code> / <code>grok:&lt;id&gt;</code> and the like. Loading is identical whether that session lived in a JSONL file or a database.</p>
     </li>
     <li>
       <h3>Persist it so nobody pays twice</h3>

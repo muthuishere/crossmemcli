@@ -14,6 +14,9 @@ no tokens.
 crossmem export .                              # this folder → .crossmem/qa.jsonl
 crossmem export --out ~/conversations          # whole machine
 crossmem export --provider claude --json
+crossmem export --slim                         # q, a, folder, time only — no messages, fast
+crossmem export --since 7d --out ~/conv        # only sessions active in the last week, merged in
+crossmem export --incremental --out ~/conv     # daily sync: cutoff kept in ~/conv/export-state.json
 ```
 
 Pass a folder to keep only sessions whose working directory is that folder.
