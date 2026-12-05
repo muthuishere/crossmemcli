@@ -143,3 +143,64 @@ func TestGrokListLoadExport(t *testing.T) {
 	}
 	assertNoLeak(t, out, "grok-9-secret-model", "grok-build-plan", "Grok 9", "user_info", "system-reminder", "base64", "QUJD", "fp_x", "reasoning_effort")
 }
+
+func writeKimiSession(t *testing.T, root string, ws string, id string, state string) {
+	t.Helper()
+	dir := filepath.Join(root, "wd_repo_abc123", id)
+	mustWrite(t, filepath.Join(dir, "state.json"), state)
+	mustWrite(t, filepath.Join(dir, "agents", "main", "wire.jsonl"), jsonLines(
+		`{"type":"metadata","protocol_version":"1.5","created_at":1793000000000}`,
+		`{"type":"profile.bind","agentId":"main","modelAlias":"kimi-code/k9-secret","systemPrompt":"You are Kimi Code CLI","time":1793000000001}`,
+		`{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"how do I list sessions?"}],"origin":{"kind":"user"},"time":1793000000002}`,
+		`{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"how do I list sessions?"}],"toolCalls":[],"origin":{"kind":"user"}},"time":1793000001000}`,
+		`{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>date changed</system-reminder>"}],"origin":{"kind":"injection","variant":"date_change"}},"time":1793000001001}`,
+		`{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"Skill tool loaded instructions"}],"origin":{"kind":"skill_activation"}},"time":1793000001002}`,
+		`{"type":"agent.message.appended","message":{"message":{"role":"user","content":[{"type":"text","text":"how do I list sessions?"}]},"meta":{"origin":{"kind":"user"}}},"time":1793000001003}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","part":{"type":"think","think":"read list.go"}},"time":1793000002000}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"tool.call","name":"Bash","args":{"command":"ls"},"argsRaw":"{\"command\": \"ls\"}"},"time":1793000002001}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"tool.result","toolCallId":"t1","result":{"output":"list.go","durationMs":2}},"time":1793000002002}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","part":{"type":"text","text":"Run crossmem list."}},"time":1793000003000}`,
+		`{"type":"usage.record","agentId":"main","model":"kimi-code/k9-secret","usage":{"inputOther":10,"output":5},"time":1793000003001}`,
+	))
+}
+
+func TestKimiListLoadExport(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "repo")
+	root := filepath.Join(t.TempDir(), "kimi", "sessions")
+	writeKimiSession(t, root, work, "session_v1", `{"createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-01T00:00:00Z","title":"New Session","isCustomTitle":false,"workDir":"`+work+`"}`)
+	writeKimiSession(t, root, work, "session_v2", `{"id":"session_v2","version":2,"cwd":"`+work+`","createdAt":1793000000000,"updatedAt":1793000003000,"isCustomTitle":false}`)
+	c := newTestClient(t, map[string]string{"kimi:sessions": root})
+
+	sessions, err := c.listSessions(ListOptions{Provider: "kimi", CWD: work, Limit: 10, Questions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 2 {
+		t.Fatalf("want both state.json versions listed, got %#v", sessions)
+	}
+	for _, s := range sessions {
+		if s.Workspace != work || s.Title != "" || s.FirstQuestion != "how do I list sessions?" {
+			t.Fatalf("unexpected session %#v", s)
+		}
+	}
+	if _, err := c.resolveRef("kimi:session_v2"); err != nil {
+		t.Fatal(err)
+	}
+
+	recs, _, out := exportFor(t, c, ConvExportOptions{Provider: "kimi", CWD: work})
+	if len(recs) != 2 {
+		t.Fatalf("want one Q&A per session (no duplicate from agent.message.appended), got %d:\n%s", len(recs), out)
+	}
+	r := recs[0]
+	if r.Q != "how do I list sessions?" || r.A != "Run crossmem list." || r.Time != "2026-10-26T07:33:21Z" {
+		t.Fatalf("record = %#v", r)
+	}
+	roles := []string{}
+	for _, m := range r.Messages {
+		roles = append(roles, m.Role+":"+m.Name)
+	}
+	if got := strings.Join(roles, ","); got != "user:,thinking:,tool:Bash,tool:result,assistant:" {
+		t.Fatalf("messages = %s", got)
+	}
+	assertNoLeak(t, out, "k9-secret", "You are Kimi", "system-reminder", "Skill tool loaded", "inputOther")
+}
