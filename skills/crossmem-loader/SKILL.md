@@ -40,7 +40,7 @@ crossmem list . --limit 5
 `lastQuestion`. Add `--provider codex` when they name a tool.
 
 The `ref` is the handle you pass to `load`: a transcript path, or
-`devin:<id>` / `opencode:<id>` / `copilot-cli:<id>`.
+`devin:<id>` / `opencode:<id>` / `copilot-cli:<id>` / `agy:<id>`.
 
 If the folder is a git worktree, sessions from the repository's other checkouts (the
 main repo, sibling worktrees) are listed too — that is usually where the work being

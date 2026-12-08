@@ -27,6 +27,8 @@ func (c *Client) sessionEvents(session Session) []event {
 		return c.devinEvents(session.ID)
 	case "opencode":
 		return c.openCodeEvents(session.ID)
+	case "agy":
+		return c.agyEvents(session.ID)
 	case "copilot-cli":
 		return c.copilotCLIEvents(session.ID)
 	default:

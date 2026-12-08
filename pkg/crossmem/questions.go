@@ -47,6 +47,8 @@ func (c *Client) sessionQuestions(session Session) (string, string) {
 		return c.devinQuestions(session.ID)
 	case "opencode":
 		return c.openCodeQuestions(session.ID)
+	case "agy":
+		return c.agyQuestions(session.ID)
 	case "copilot-cli":
 		return c.copilotCLIQuestions(session.ID)
 	default:

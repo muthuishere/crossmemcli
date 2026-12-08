@@ -4,7 +4,7 @@
 
 Portable context memory across local agent tools. Hit a limit in one tool, resume in another.
 
-`crossmem` reads the session stores Claude Code, Codex, Devin, Copilot (VS Code and CLI) and OpenCode already keep on your disk, and hands the next agent a clean brief. Local reads only, no telemetry.
+`crossmem` reads the session stores Claude Code, Codex, Devin, Copilot (VS Code and CLI), Antigravity (agy) and OpenCode already keep on your disk, and hands the next agent a clean brief. Local reads only, no telemetry.
 
 **Docs: [muthuishere.github.io/crossmemcli](https://muthuishere.github.io/crossmemcli/)** — [CLI reference](https://muthuishere.github.io/crossmemcli/cli) · [the agent skill](https://muthuishere.github.io/crossmemcli/skill) · [stores & config](https://muthuishere.github.io/crossmemcli/stores)
 

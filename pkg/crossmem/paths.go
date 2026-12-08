@@ -84,6 +84,7 @@ var storeDefinitions = []storeDefinition{
 	{"copilot-cli", "sqlite-sessions", []string{"~/.copilot/session-store.db"}, true, "GitHub Copilot CLI SQLite session store. Home-relative on every OS."},
 	{"devin", "sqlite-sessions", devinSessionDBCandidates, true, "Devin session database. One sessions.db holds every session, whether driven from the CLI or the desktop app's ACP connector. $DEVIN_DB_PATH / $DEVIN_HOME win when set; the Windows default is %APPDATA%\\devin\\cli."},
 	{"devin", "cli-logs", under(devinCLIRoots, "logs"), false, "Devin CLI logs. Session content primarily lives in sessions.db."},
+	{"agy", "sqlite-sessions", []string{"~/.gemini/antigravity-cli/conversation_summaries.db"}, true, "Antigravity CLI (agy) conversation index; each conversation is a protobuf-step SQLite file in the sibling conversations/ directory. Home-relative on every OS."},
 	{"opencode", "sqlite-sessions", under(appDataRoots("opencode"), "opencode*.db"), true, "OpenCode SQLite session DB (also opencode-dev.db / opencode-local.db)."},
 }
 

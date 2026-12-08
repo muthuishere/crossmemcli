@@ -58,7 +58,7 @@ func (c *Client) providerForPath(path string) string {
 }
 
 // resolveRef turns a handle from List into its Session: "devin:<id>",
-// "opencode:<id>", "copilot-cli:<id>", or a transcript file path.
+// "opencode:<id>", "copilot-cli:<id>", "agy:<id>", or a transcript file path.
 func (c *Client) resolveRef(ref string) (Session, error) {
 	var session Session
 	if id, ok := strings.CutPrefix(ref, "devin:"); ok {
@@ -69,6 +69,12 @@ func (c *Client) resolveRef(ref string) (Session, error) {
 		session = s
 	} else if id, ok := strings.CutPrefix(ref, "opencode:"); ok {
 		s, err := c.loadOpenCodeSession(id)
+		if err != nil {
+			return Session{}, err
+		}
+		session = s
+	} else if id, ok := strings.CutPrefix(ref, "agy:"); ok {
+		s, err := c.loadAgySession(id)
 		if err != nil {
 			return Session{}, err
 		}
@@ -132,6 +138,8 @@ func (c *Client) computePreviews(sessions []Session, maxChars int) []string {
 				out[i] = c.devinPreview(s.ID, maxChars)
 			case "opencode":
 				out[i] = c.openCodePreview(s.ID, maxChars)
+			case "agy":
+				out[i] = c.agyPreview(s.ID, maxChars)
 			case "copilot-cli":
 				out[i] = c.copilotCLIPreview(s.ID, maxChars)
 			default:

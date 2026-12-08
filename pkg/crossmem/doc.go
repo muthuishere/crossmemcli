@@ -1,5 +1,5 @@
 // Package crossmem reads the local session stores of agent tools — Claude
-// Code, Codex, Devin, Copilot (VS Code and CLI), and OpenCode — so one agent
+// Code, Codex, Devin, Copilot (VS Code and CLI), Antigravity (agy), and OpenCode — so one agent
 // can see what another did in a folder.
 //
 // Construct a Client and ask it for sessions:

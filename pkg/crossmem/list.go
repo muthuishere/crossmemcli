@@ -61,6 +61,14 @@ func (c *Client) listSessions(opts ListOptions) ([]Session, error) {
 			c.log.debugf("list opencode err=%q", err)
 		}
 	}
+	if opts.Provider == "all" || opts.Provider == "agy" {
+		agy, err := c.listAgy(queryLimit, folders, opts.IncludeSubagents)
+		if err == nil {
+			sessions = append(sessions, agy...)
+		} else {
+			c.log.debugf("list agy err=%q", err)
+		}
+	}
 	if opts.Provider == "all" || opts.Provider == "copilot-cli" {
 		copilotCLI, err := c.listCopilotCLI(queryLimit, folders)
 		if err == nil {
