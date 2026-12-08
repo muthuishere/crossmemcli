@@ -45,7 +45,7 @@ assistant: …`;
 
 <section id="scan">
   <h2>1. See what crossmem can find</h2>
-  <Term title="~">`crossmem scan`</Term>
+  <Term title="~">{`crossmem scan`}</Term>
   <p>One block per store: the path, its <code>kind</code>, whether it <code>exists</code>, how many files and bytes. Nothing is read from inside the transcripts. If a tool you use is missing, see <a href={base + '/troubleshooting'}>Troubleshooting</a>.</p>
 </section>
 
@@ -67,13 +67,13 @@ crossmem load . --out .crossmem/context.md    # to a file</code></pre>
 
 <section id="guardrails">
   <h2>4. Repo rules stay authoritative</h2>
-  <Term title="~/code/myrepo">`crossmem guardrails .`</Term>
+  <Term title="~/code/myrepo">{`crossmem guardrails .`}</Term>
   <p>Prints the repo's active instruction files (<code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>.agents/AGENTS.md</code>, <code>.claude/CLAUDE.md</code>). Bundles tell the next agent to treat those as instructions and the session history as context only.</p>
 </section>
 
 <section id="persist">
   <h2>5. Persist it, so nobody pays twice</h2>
-  <Term title="~/code/myrepo">`crossmem update .`</Term>
+  <Term title="~/code/myrepo">{`crossmem update .`}</Term>
   <p>Writes <code>.crossmem/context.md</code>, <code>guardrails.md</code>, <code>sessions.json</code> and <code>sources.json</code>. Re-running with nothing new changes no file, so the folder is safe to commit.</p>
 </section>
 

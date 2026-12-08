@@ -64,7 +64,7 @@ const diagram = ` your agent tools                crossmem (one local binary)   
       <tr><td><code>export</code></td><td><code>qa.jsonl</code>: <code>&lt;folder&gt;/.crossmem/</code> when you give a folder, else <code>--out</code>, else the configured <code>dumpDir</code> (default <code>~/.assets/convdump</code>). No agent name, model name or tokens.</td></tr>
       <tr><td><code>import</code></td><td><code>qa.jsonl</code> into <code>&lt;folder&gt;/.crossmem/</code> or the dump directory; <code>--merge</code> and <code>--dry-run</code> available.</td></tr>
       <tr><td><code>config --init</code></td><td>A starter <code>~/.config/crossmemcli/config.json</code> if none exists.</td></tr>
-      <tr><td>skill install</td><td><code>~/.claude/skills/crossmem-loader</code>, and <code>~/.agents/skills/crossmem-loader</code> when <code>codex</code> is on <code>PATH</code> or <code>--agents</code> is given.</td></tr>
+      <tr><td>skill install</td><td><code>~/.claude/skills/crossmem-loader</code> and <code>~/.agents/skills/crossmem-loader</code> (the automatic install does both; the manual <code>crossmem install --skills</code> adds <code>~/.agents</code> only when <code>codex</code> is on <code>PATH</code> or <code>--agents</code> is given).</td></tr>
     </tbody>
   </table>
   <p>Other commands (<code>scan</code>, <code>list</code>, <code>load</code>, <code>guardrails</code>, <code>config</code>) write nothing unless you pass <code>--out</code>. Review <code>.crossmem/</code> before you commit it: it contains conversation text from your sessions.</p>

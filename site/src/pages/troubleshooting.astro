@@ -88,7 +88,7 @@ CROSSMEM_NO_SKILL_INSTALL=1 crossmem …  # skip the automatic install for one r
     <li><strong>Formats belong to other tools.</strong> If a tool changes how it stores sessions, crossmem needs an update. Open an <a href="https://github.com/muthuishere/crossmemcli/issues">issue</a> with the output of <code>crossmem scan</code>.</li>
     <li><strong>Devin's old encrypted store is not read.</strong> Devin sessions come from its single <code>sessions.db</code>, used by both the CLI and the desktop app.</li>
     <li><strong>Zed's Copilot cache</strong> is listed by <code>scan</code> but is not a chat transcript store, so nothing is loaded from it.</li>
-    <li><strong>No Windows on ARM build</strong> is published. Build with <code>go install</code>.</li>
+    <li><strong>No Windows on ARM build</strong> is published (the release config skips <code>windows/arm64</code>). Build with <code>go install</code>.</li>
     <li><strong>Search across all sessions</strong> is not a feature today.</li>
   </ul>
 </section>

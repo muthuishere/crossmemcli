@@ -6,12 +6,19 @@ import Card from '../components/Card.astro';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const tools = ['Claude Code', 'Codex', 'Devin', 'Copilot · VS Code', 'Copilot · CLI', 'Antigravity (agy)', 'OpenCode'];
 
-const demo = `$ crossmem list . --limit 3
-1. claude · 15 hours ago · export conversations as q&a
-2. codex  · 2 days ago   · windows store paths
-3. devin  · 4 days ago   · devin desktop uses one sessions.db
+const demo = `$ crossmem list . --limit 2
+1. codex  (3 hours ago)  2026-12-08 11:40
+  last:      now make the retry limit configurable
+  first:     add retries to the upload client
+  workspace: ~/code/myrepo
+  ref:       ~/.codex/sessions/2026/12/08/<session>.jsonl
+2. agy  (2 days ago)  2026-12-06 09:12
+  last:      why does the migration fail on a fresh database
+  first:     review the migration order
+  workspace: ~/code/myrepo
+  ref:       agy:<id>
 
-$ crossmem load --session <ref> --full
+$ crossmem load --session agy:<id> --full
 # guardrails: AGENTS.md, CLAUDE.md   authoritative
 # session:    the transcript          context only`;
 

@@ -23,7 +23,7 @@ Each agent tool stores its conversations in its own format (JSONL files, SQLite 
 - Release archives: https://github.com/muthuishere/crossmemcli/releases/latest  crossmem_<version>_<os>_<arch>.tar.gz or .zip (darwin_arm64, darwin_amd64, linux_amd64, linux_arm64, windows_amd64) and checksums.txt (sha256). Each archive holds crossmem, LICENSE, README.md.
 - Go 1.24+: go install github.com/muthuishere/crossmemcli/cmd/crossmem@latest
 - Library: go get github.com/muthuishere/crossmemcli/pkg/crossmem
-Installing also installs the global skill crossmem-loader: ~/.claude/skills/crossmem-loader, and ~/.agents/skills/crossmem-loader when codex is on PATH or --agents is given. npm does this in postinstall; other channels on the first command after an install or upgrade. Force: crossmem install --skills --agents. Remove (and stop it returning): crossmem uninstall --skills --agents. Skip once: CROSSMEM_NO_SKILL_INSTALL=1.
+Installing also installs the global skill crossmem-loader. The automatic install (npm postinstall; other channels on the first command after an install or upgrade) writes both ~/.claude/skills/crossmem-loader and ~/.agents/skills/crossmem-loader. The manual crossmem install --skills writes ~/.claude/skills and adds ~/.agents/skills only when codex is on PATH or --agents is given. Override locations with CLAUDE_SKILLS_DIR and AGENTS_SKILLS_DIR. Force both: crossmem install --skills --agents. Remove (and stop it returning): crossmem uninstall --skills --agents. Skip once: CROSSMEM_NO_SKILL_INSTALL=1.
 
 ## Commands
 - crossmem scan [--json]                 discover local session stores and whether they exist

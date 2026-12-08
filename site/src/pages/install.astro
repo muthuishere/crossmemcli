@@ -7,11 +7,12 @@ const mac = `brew install muthuishere/tap/crossmem
 # or
 npm install -g @muthuishere/crossmem`;
 const macTar = `VER=<version>             # for example the number on the latest release page
-curl -fsSLO https://github.com/muthuishere/crossmemcli/releases/download/v$VER/crossmem_\${VER}_darwin_arm64.tar.gz
+ARCH=arm64               # or amd64 on an Intel Mac
+curl -fsSLO https://github.com/muthuishere/crossmemcli/releases/download/v$VER/crossmem_\${VER}_darwin_$ARCH.tar.gz
 curl -fsSLO https://github.com/muthuishere/crossmemcli/releases/download/v$VER/checksums.txt
-grep darwin_arm64 checksums.txt | shasum -a 256 -c
-tar xzf crossmem_\${VER}_darwin_arm64.tar.gz
-install -m 0755 crossmem /usr/local/bin/crossmem`;
+grep darwin_$ARCH checksums.txt | shasum -a 256 -c
+tar xzf crossmem_\${VER}_darwin_$ARCH.tar.gz
+sudo install -m 0755 crossmem /usr/local/bin/crossmem`;
 const linuxTar = `VER=<version>
 ARCH=amd64               # or arm64
 curl -fsSLO https://github.com/muthuishere/crossmemcli/releases/download/v$VER/crossmem_\${VER}_linux_$ARCH.tar.gz
@@ -84,14 +85,14 @@ Expand-Archive crossmem.zip -DestinationPath .\crossmem
 
 <section id="verify">
   <h2>Check it works</h2>
-  <Term title="any folder">`crossmem --version
+  <Term title="any folder">{`crossmem --version
 crossmem scan         # which agent tools' stores were found on this machine
-crossmem list . --limit 5`</Term>
+crossmem list . --limit 5`}</Term>
   <p>If <code>scan</code> shows a tool you use with <code>exists: false</code>, see <a href={base + '/troubleshooting'}>Troubleshooting</a>.</p>
 
   <h3>The agent skill</h3>
-  <p>The first command after an install or upgrade copies the <code>crossmem-loader</code> skill to <code>~/.claude/skills/crossmem-loader</code>. When <code>codex</code> is on your <code>PATH</code> (or you pass <code>--agents</code>) it also goes to <code>~/.agents/skills/crossmem-loader</code>. npm does this in <code>postinstall</code>.</p>
-  <pre><code>crossmem install --skills --agents      # force it, and target ~/.agents/skills too
+  <p>The first command after an install or upgrade copies the <code>crossmem-loader</code> skill to both <code>~/.claude/skills/crossmem-loader</code> and <code>~/.agents/skills/crossmem-loader</code>; npm does this in <code>postinstall</code>. The manual command is narrower: <code>crossmem install --skills</code> writes <code>~/.claude/skills</code>, and adds <code>~/.agents/skills</code> only when <code>codex</code> is on your <code>PATH</code> or you pass <code>--agents</code>. <code>$CLAUDE_SKILLS_DIR</code> and <code>$AGENTS_SKILLS_DIR</code> move the two locations.</p>
+  <pre><code>crossmem install --skills --agents      # install now, to both locations
 crossmem uninstall --skills --agents    # remove it, and stop it coming back
 CROSSMEM_NO_SKILL_INSTALL=1 crossmem …  # skip it for this run</code></pre>
   <p class="mut">The skill is global only. crossmem never creates repo-local skill folders. <a href={base + '/skill'}>How the skill works</a>.</p>
