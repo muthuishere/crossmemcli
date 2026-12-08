@@ -1,0 +1,103 @@
+---
+import Base from '../layouts/Base.astro';
+import Term from '../components/Term.astro';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const mac = `brew install muthuishere/tap/crossmem
+# or
+npm install -g @muthuishere/crossmem`;
+const macTar = `VER=<version>             # for example the number on the latest release page
+curl -fsSLO https://github.com/muthuishere/crossmemcli/releases/download/v$VER/crossmem_\${VER}_darwin_arm64.tar.gz
+curl -fsSLO https://github.com/muthuishere/crossmemcli/releases/download/v$VER/checksums.txt
+grep darwin_arm64 checksums.txt | shasum -a 256 -c
+tar xzf crossmem_\${VER}_darwin_arm64.tar.gz
+install -m 0755 crossmem /usr/local/bin/crossmem`;
+const linuxTar = `VER=<version>
+ARCH=amd64               # or arm64
+curl -fsSLO https://github.com/muthuishere/crossmemcli/releases/download/v$VER/crossmem_\${VER}_linux_$ARCH.tar.gz
+curl -fsSLO https://github.com/muthuishere/crossmemcli/releases/download/v$VER/checksums.txt
+grep linux_$ARCH checksums.txt | sha256sum -c
+tar xzf crossmem_\${VER}_linux_$ARCH.tar.gz
+sudo install -m 0755 crossmem /usr/local/bin/crossmem`;
+const winZip = `$ver = "<version>"
+Invoke-WebRequest "https://github.com/muthuishere/crossmemcli/releases/download/v$ver/crossmem_\${ver}_windows_amd64.zip" -OutFile crossmem.zip
+Invoke-WebRequest "https://github.com/muthuishere/crossmemcli/releases/download/v$ver/checksums.txt" -OutFile checksums.txt
+(Get-FileHash crossmem.zip -Algorithm SHA256).Hash.ToLower()   # compare with the windows_amd64 line in checksums.txt
+Expand-Archive crossmem.zip -DestinationPath .\crossmem
+# put .\crossmem\crossmem.exe somewhere on your PATH`;
+---
+<Base
+  page="install"
+  title="Install crossmem on macOS, Linux and Windows"
+  description="Install the crossmem CLI with Homebrew, npm, a release archive or go install, per platform, and check it found your agent tools' sessions.">
+
+<section>
+  <h1 class="page">Install</h1>
+  <p class="lede">One static binary. Pick the channel you already use. Installing also installs the <code>crossmem-loader</code> agent skill, so your agent knows the tool exists.</p>
+
+  <h2>Which channel for which platform</h2>
+  <table>
+    <thead><tr><th>Platform</th><th>Homebrew</th><th>npm</th><th>Release archive</th><th>go install</th></tr></thead>
+    <tbody>
+      <tr><td>macOS, Apple silicon</td><td>yes</td><td>yes (<code>darwin-arm64</code>)</td><td><code>darwin_arm64.tar.gz</code></td><td>yes</td></tr>
+      <tr><td>macOS, Intel</td><td>yes</td><td>yes (<code>darwin-x64</code>)</td><td><code>darwin_amd64.tar.gz</code></td><td>yes</td></tr>
+      <tr><td>Linux x86-64</td><td>cask lists it*</td><td>yes (<code>linux-x64</code>)</td><td><code>linux_amd64.tar.gz</code></td><td>yes</td></tr>
+      <tr><td>Linux arm64</td><td>cask lists it*</td><td>yes (<code>linux-arm64</code>)</td><td><code>linux_arm64.tar.gz</code></td><td>yes</td></tr>
+      <tr><td>Windows x86-64</td><td>no</td><td>yes (<code>windows-x64</code>)</td><td><code>windows_amd64.zip</code></td><td>yes</td></tr>
+      <tr><td>Anything else (for example Windows on ARM)</td><td>no</td><td>no (no package is published)</td><td>none published</td><td>builds from source with Go</td></tr>
+    </tbody>
+  </table>
+  <p class="mut">* The tap's cask has Linux entries, but whether <code>brew</code> can install casks on Linux depends on your Homebrew version. If it refuses, use npm or the archive. The rest of the table is the published release set. Release archives and checksums are on the <a href="https://github.com/muthuishere/crossmemcli/releases/latest">latest release page</a>; every archive holds the <code>crossmem</code> binary, <code>LICENSE</code> and <code>README.md</code>.</p>
+</section>
+
+<section id="macos">
+  <h2>macOS</h2>
+  <pre><code>{mac}</code></pre>
+  <p class="mut">Homebrew installs the tap's cask (<code>muthuishere/homebrew-tap</code>) for your CPU. The npm package is a small launcher that pulls the matching platform package, so it needs Node.js.</p>
+  <h3>From a release archive</h3>
+  <pre><code>{macTar}</code></pre>
+</section>
+
+<section id="linux">
+  <h2>Linux</h2>
+  <pre><code>{mac}</code></pre>
+  <p class="mut">npm picks the right platform package for x86-64 or arm64. Homebrew works on Linux only if your version can install casks; otherwise use npm or the archive below.</p>
+  <h3>From a release archive</h3>
+  <pre><code>{linuxTar}</code></pre>
+</section>
+
+<section id="windows">
+  <h2>Windows</h2>
+  <pre><code>npm install -g @muthuishere/crossmem</code></pre>
+  <h3>From the release archive (PowerShell)</h3>
+  <pre><code>{winZip}</code></pre>
+  <p class="mut">Windows store locations (Devin, OpenCode, VS Code) are built in. <code>crossmem scan</code> shows the exact paths it checked.</p>
+</section>
+
+<section id="go">
+  <h2>With Go, on any platform</h2>
+  <pre><code>go install github.com/muthuishere/crossmemcli/cmd/crossmem@latest</code></pre>
+  <p>Needs Go 1.24 or newer (the module's <code>go.mod</code> says <code>go 1.24.0</code>). The binary lands in <code>$(go env GOPATH)/bin</code>; put that on your <code>PATH</code>.</p>
+  <h3>As a library</h3>
+  <pre><code>go get github.com/muthuishere/crossmemcli/pkg/crossmem</code></pre>
+</section>
+
+<section id="verify">
+  <h2>Check it works</h2>
+  <Term title="any folder">`crossmem --version
+crossmem scan         # which agent tools' stores were found on this machine
+crossmem list . --limit 5`</Term>
+  <p>If <code>scan</code> shows a tool you use with <code>exists: false</code>, see <a href={base + '/troubleshooting'}>Troubleshooting</a>.</p>
+
+  <h3>The agent skill</h3>
+  <p>The first command after an install or upgrade copies the <code>crossmem-loader</code> skill to <code>~/.claude/skills/crossmem-loader</code>. When <code>codex</code> is on your <code>PATH</code> (or you pass <code>--agents</code>) it also goes to <code>~/.agents/skills/crossmem-loader</code>. npm does this in <code>postinstall</code>.</p>
+  <pre><code>crossmem install --skills --agents      # force it, and target ~/.agents/skills too
+crossmem uninstall --skills --agents    # remove it, and stop it coming back
+CROSSMEM_NO_SKILL_INSTALL=1 crossmem …  # skip it for this run</code></pre>
+  <p class="mut">The skill is global only. crossmem never creates repo-local skill folders. <a href={base + '/skill'}>How the skill works</a>.</p>
+
+  <h3>Update and uninstall</h3>
+  <p>Use the same channel you installed with: <code>brew upgrade --cask crossmem</code>, <code>npm install -g @muthuishere/crossmem@latest</code>, or download the new archive. Remove the skill first if you want it gone for good: <code>crossmem uninstall --skills --agents</code>.</p>
+</section>
+
+</Base>

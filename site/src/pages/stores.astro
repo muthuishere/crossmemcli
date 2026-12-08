@@ -14,17 +14,7 @@ const snip0 = `{
   "sync": { "remote": "hetzbox:companydata/convdump" }
 }`;
 ---
-<Base page="stores" title="Stores & config — crossmem" description="Where every agent tool keeps its sessions on macOS, Linux and Windows, and how to point crossmem somewhere else.">
-<nav>
-  <a class="brand" href="./">crossmem</a>
-  <a href="./">Overview</a>
-  <a href={base + "/cli"}>CLI</a>
-  <a href={base + "/skill"}>Agent skill</a>
-  <a href={base + "/stores"} aria-current="page">Stores &amp; config</a>
-  <a href="https://github.com/muthuishere/crossmemcli">GitHub</a>
-</nav></div></header>
-
-<div class="wrap">
+<Base page="stores" title="Supported tools and session stores: crossmem" description="Which agent tools crossmem reads (Claude Code, Codex, Copilot, Devin, Antigravity, OpenCode), where they keep sessions on each OS, and how to override paths.">
 <section>
   <h1 class="page">Stores &amp; config</h1>
   <p class="lede">Two fundamentally different store shapes — JSONL files on disk, and SQLite databases — unified behind one session list. Here is every one of them, and what to do when yours lives somewhere else.</p>
@@ -42,6 +32,7 @@ const snip0 = `{
     <tr><td>Copilot in VS Code</td><td><code>&lt;code-user&gt;/workspaceStorage/&lt;id&gt;/GitHub.copilot-chat/transcripts/*.jsonl</code></td><td>JSONL</td></tr>
     <tr><td>Copilot CLI</td><td><code>~/.copilot/session-store.db</code></td><td>SQLite</td></tr>
     <tr><td>Devin (CLI + desktop)</td><td><code>~/.local/share/devin/cli/sessions.db</code></td><td>SQLite</td></tr>
+    <tr><td>Antigravity CLI (<code>agy</code>)</td><td><code>~/.gemini/antigravity-cli/conversation_summaries.db</code>, with each conversation in a SQLite file in the <code>conversations/</code> directory beside it</td><td>SQLite</td></tr>
     <tr><td>OpenCode</td><td><code>&lt;opencode-data&gt;/opencode*.db</code></td><td>SQLite</td></tr>
   </table>
   <p>Claude encodes the working directory into a project directory name; every VS Code fork records it in <code>workspaceStorage/&lt;id&gt;/workspace.json</code>; the SQLite stores keep it in a column. Either way, a session is matched to a folder by the <strong>real cwd it recorded</strong>, so a folder whose name contains a dash still resolves correctly.</p>
@@ -50,6 +41,22 @@ const snip0 = `{
 </section>
 
 <section id="platforms">
+  <h2>Provider names and session refs</h2>
+  <p>Use these with <code>--provider</code>, and expect these <code>ref</code> forms from <code>list</code> to pass to <code>load --session</code>.</p>
+  <table>
+    <thead><tr><th>Tool</th><th><code>--provider</code></th><th>Session ref</th></tr></thead>
+    <tbody>
+      <tr><td>Claude Code</td><td><code>claude</code></td><td>transcript path (<code>.jsonl</code>)</td></tr>
+      <tr><td>Codex CLI</td><td><code>codex</code></td><td>transcript path (<code>.jsonl</code>)</td></tr>
+      <tr><td>Copilot in VS Code</td><td><code>copilot</code></td><td>transcript path (<code>.jsonl</code>)</td></tr>
+      <tr><td>Copilot CLI</td><td><code>copilot-cli</code></td><td><code>copilot-cli:&lt;id&gt;</code></td></tr>
+      <tr><td>Devin (CLI and desktop)</td><td><code>devin</code></td><td><code>devin:&lt;id&gt;</code></td></tr>
+      <tr><td>OpenCode</td><td><code>opencode</code></td><td><code>opencode:&lt;id&gt;</code></td></tr>
+      <tr><td>Antigravity CLI</td><td><code>agy</code></td><td><code>agy:&lt;id&gt;</code></td></tr>
+    </tbody>
+  </table>
+  <p class="mut">Antigravity's command is <code>agy</code>; crossmem reads its local conversation files under <code>~/.gemini/antigravity-cli</code>, on every OS. <code>--provider all</code> (the default) searches all seven.</p>
+
   <h2>Per-platform locations</h2>
   <table>
     <tr><th>Placeholder</th><th>macOS</th><th>Linux</th><th>Windows</th></tr>
@@ -57,7 +64,7 @@ const snip0 = `{
     <tr><td><code>&lt;opencode-data&gt;</code></td><td><code>~/.local/share/opencode</code></td><td><code>~/.local/share/opencode</code></td><td><code>%APPDATA%\opencode</code></td></tr>
     <tr><td><code>&lt;code-user&gt;</code></td><td><code>~/Library/Application Support/Code/User</code></td><td><code>~/.config/Code/User</code></td><td><code>%APPDATA%\Code\User</code></td></tr>
   </table>
-  <p>Claude Code, Codex and the Copilot CLI use the same <code>~</code>-relative path on every platform. <code>%LOCALAPPDATA%</code> and <code>$XDG_DATA_HOME</code> are checked too.</p>
+  <p>Claude Code, Codex, the Copilot CLI and Antigravity use the same <code>~</code>-relative path on every platform. <code>%LOCALAPPDATA%</code> and <code>$XDG_DATA_HOME</code> are checked too.</p>
   <h3>Environment variables that win</h3>
   <table>
     <tr><th>Variable</th><th>Effect</th></tr>

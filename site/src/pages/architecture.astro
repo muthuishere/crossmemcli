@@ -1,0 +1,87 @@
+---
+import Base from '../layouts/Base.astro';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const diagram = ` your agent tools                crossmem (one local binary)             what comes out
+ ────────────────                ───────────────────────────             ──────────────
+ Claude Code    JSONL  ─┐        ┌──────────────────────────┐
+ Codex          JSONL  ─┤        │ 1. discover stores       │──▶  crossmem scan
+ Copilot (VS Code) JSONL─┤ read   │    (built-in paths +     │
+ Copilot CLI    SQLite ─┼──────▶ │     your config)         │──▶  crossmem list   numbered sessions
+ Devin          SQLite ─┤ only   │ 2. match sessions to a   │
+ OpenCode       SQLite ─┤        │    folder by recorded cwd│──▶  crossmem load   context bundle
+ Antigravity (agy) SQLite┘        │ 3. normalise to one      │
+                                 │    session/event model   │──▶  .crossmem/      committable files
+ repo AGENTS.md / CLAUDE.md ───▶ │ 4. attach repo rules as  │
+                                 │    authoritative         │──▶  qa.jsonl        export / import
+                                 └──────────────────────────┘
+                                            ▲
+                       crossmem-loader skill: your agent calls the CLI,
+                       shows you the candidates, waits for your pick`;
+---
+<Base
+  page="architecture"
+  title="How crossmem works: architecture, storage and privacy"
+  description="How crossmem reads the session stores of Claude Code, Codex, Devin, Copilot, Antigravity and OpenCode, what it writes, what it never reads, and why it sends nothing anywhere.">
+
+<section>
+  <h1 class="page">How it works</h1>
+  <p class="lede">crossmem is a local command-line program. It reads files your agent tools already keep, turns them into one common shape, and prints or writes the result. There is no server, no account and no background process.</p>
+</section>
+
+<section id="problem">
+  <h2>The problem</h2>
+  <p>Every agent tool writes its conversation history to disk in its own format: JSONL files in one, a SQLite database in another. That history is yours and already local, but no tool reads another's. When you hit a usage limit, change tools, or come back to a folder a week later, the next agent starts blank and you spend the first minutes re-explaining what the last one already knew.</p>
+  <p>crossmem is the layer that reads across them. It does not summarise or judge. It finds the sessions for a folder, ranks them newest first, shows what each was about, and prints the one you pick, so the next agent starts with the real conversation instead of your memory of it.</p>
+</section>
+
+<section id="architecture">
+  <h2>Architecture</h2>
+  <pre class="diagram"><code>{diagram}</code></pre>
+  <dl class="kv">
+    <dt>Providers</dt><dd>One reader per tool, in <code>pkg/crossmem</code>: Claude Code, Codex, Copilot (VS Code), Copilot CLI, Devin, OpenCode and Antigravity (<code>agy</code>).</dd>
+    <dt>Store definitions</dt><dd>Every store lists all its macOS, Linux and Windows locations in one place; a path whose environment variable is unset simply drops out, with no per-OS branching (<a href="https://github.com/muthuishere/crossmemcli/blob/main/docs/adr/1-cross-platform-store-resolution.md">ADR 1</a>).</dd>
+    <dt>Session model</dt><dd>Each reader produces the same <code>Session</code> (provider, time, workspace, ref, title, first and last question) and, on demand, a <code>Transcript</code> of typed <code>Event</code>s with a role of <code>user</code>, <code>assistant</code>, <code>tool</code> or <code>thinking</code>.</dd>
+    <dt>Commands</dt><dd><code>cmd/crossmem</code> and <code>internal/app</code> are a thin shell over that library. The same engine is a public Go package (<a href="https://github.com/muthuishere/crossmemcli/blob/main/docs/adr/3-public-library-api.md">ADR 3</a>).</dd>
+    <dt>Skill</dt><dd><code>crossmem-loader</code> is a text file installed next to your agent. It tells the agent when to call the CLI and to let you choose. Summarising is the agent's job, not the CLI's.</dd>
+  </dl>
+</section>
+
+<section id="privacy">
+  <h2>Data, storage and privacy</h2>
+  <h3>What it reads</h3>
+  <p>Only the session stores listed on <a href={base + '/stores'}>Tools &amp; stores</a>, and your repo's instruction files. Every read is read-only. Because active agents write while crossmem reads, reads retry a few times on transient "database is locked" style errors.</p>
+  <h3>What it never reads</h3>
+  <ul>
+    <li>Credential files, auth databases and credential tables (for example Devin's <code>credentials.toml</code> and OpenCode's or Copilot CLI's sibling <code>auth</code> data).</li>
+    <li><code>*.env</code> files and <code>vault/</code> directories. Cache and <code>node_modules</code> directories are skipped too.</li>
+  </ul>
+  <p>The same filter applies to <code>export</code> and to the <code>sync</code> dump, so what leaves the machine through them is filtered the same way.</p>
+  <h3>What it writes</h3>
+  <table>
+    <thead><tr><th>Command</th><th>Writes</th></tr></thead>
+    <tbody>
+      <tr><td><code>update [folder]</code></td><td><code>&lt;folder&gt;/.crossmem/context.md</code>, <code>guardrails.md</code>, <code>sessions.json</code>, <code>sources.json</code>. No timestamps; unchanged files are not rewritten.</td></tr>
+      <tr><td><code>export</code></td><td><code>qa.jsonl</code>: <code>&lt;folder&gt;/.crossmem/</code> when you give a folder, else <code>--out</code>, else the configured <code>dumpDir</code> (default <code>~/.assets/convdump</code>). No agent name, model name or tokens.</td></tr>
+      <tr><td><code>import</code></td><td><code>qa.jsonl</code> into <code>&lt;folder&gt;/.crossmem/</code> or the dump directory; <code>--merge</code> and <code>--dry-run</code> available.</td></tr>
+      <tr><td><code>config --init</code></td><td>A starter <code>~/.config/crossmemcli/config.json</code> if none exists.</td></tr>
+      <tr><td>skill install</td><td><code>~/.claude/skills/crossmem-loader</code>, and <code>~/.agents/skills/crossmem-loader</code> when <code>codex</code> is on <code>PATH</code> or <code>--agents</code> is given.</td></tr>
+    </tbody>
+  </table>
+  <p>Other commands (<code>scan</code>, <code>list</code>, <code>load</code>, <code>guardrails</code>, <code>config</code>) write nothing unless you pass <code>--out</code>. Review <code>.crossmem/</code> before you commit it: it contains conversation text from your sessions.</p>
+  <h3>What leaves the machine</h3>
+  <p>Nothing, from crossmem itself. It has no telemetry and no network code of its own. The one command that talks to a network is <code>sync</code>, which runs your <code>rclone</code> against a remote you name. Debug logging (<code>CROSSMEM_DEBUG=1</code>, <code>CROSSMEM_LOG=file</code>) is opt-in and records command flow, never transcript contents.</p>
+  <div class="note"><p>What you do with a bundle is up to you. If you paste one into a hosted agent, its contents go to that agent's provider like any other prompt.</p></div>
+</section>
+
+<section id="decisions">
+  <h2>Design decisions</h2>
+  <ul>
+    <li><strong>Deterministic plumbing, not summaries.</strong> The CLI finds and prints; the agent decides what matters.</li>
+    <li><strong>Guardrails are not history.</strong> Repo instruction files are marked authoritative, transcripts context only.</li>
+    <li><strong>Match by real working directory</strong>, read from the transcript, not guessed from a folder name.</li>
+    <li><strong>Honest truncation.</strong> When a session does not fit the budget the bundle keeps the opening and the most recent turns and says what was elided.</li>
+    <li><strong>Library first.</strong> No process-global state; the CLI is one consumer of <code>pkg/crossmem</code>. JSON field names of the public types are frozen from v0.2.0.</li>
+  </ul>
+</section>
+
+</Base>

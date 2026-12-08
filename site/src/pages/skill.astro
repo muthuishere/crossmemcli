@@ -3,17 +3,7 @@ import Base from '../layouts/Base.astro';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 ---
-<Base page="skill" title="The crossmem-loader agent skill — crossmem" description="crossmem-loader teaches your agent when to recover context, how to let you pick the session, and how to turn a transcript into a brief.">
-<nav>
-  <a class="brand" href="./">crossmem</a>
-  <a href="./">Overview</a>
-  <a href={base + "/cli"}>CLI</a>
-  <a href={base + "/skill"} aria-current="page">Agent skill</a>
-  <a href={base + "/stores"}>Stores &amp; config</a>
-  <a href="https://github.com/muthuishere/crossmemcli">GitHub</a>
-</nav></div></header>
-
-<div class="wrap">
+<Base page="skill" title="The crossmem-loader agent skill: how it works" description="crossmem-loader teaches your agent when to recover context, how to let you pick the session, and how to turn a transcript into a brief.">
 <section>
   <h1 class="page">The <code>crossmem-loader</code> skill</h1>
   <p class="lede">The CLI knows where your history is. The skill knows what to do about it — when to reach for it, how to let you choose, and how to turn a raw transcript into something worth resuming into.</p>

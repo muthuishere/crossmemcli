@@ -1,0 +1,11 @@
+---
+import Base from '../layouts/Base.astro';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+<Base page="404" path="/404" title="Page not found · crossmem" description="That page does not exist. Go to the crossmem documentation.">
+  <section>
+    <h1 class="page">Not found</h1>
+    <p class="lede">There is no page at this address.</p>
+    <p><a href={base + '/'}>Overview</a> · <a href={base + '/install'}>Install</a> · <a href={base + '/quickstart'}>Quickstart</a> · <a href={base + '/cli'}>CLI</a></p>
+  </section>
+</Base>

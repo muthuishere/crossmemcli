@@ -1,0 +1,101 @@
+---
+import Base from '../layouts/Base.astro';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const cfg = `{
+  "defaults": { "mode": "full", "limit": 5 },
+  "stores":      { "devin:sqlite-sessions": "D:/agents/devin/cli/sessions.db" },
+  "extraStores": { "opencode": "~/other/opencode/opencode*.db" }
+}`;
+---
+<Base
+  page="troubleshooting"
+  title="crossmem troubleshooting and known limits"
+  description="Fix 'no sessions found', a missing tool, a skill that did not install, 'database is locked', or an override that does nothing, and see exactly what crossmem does not do.">
+
+<section>
+  <h1 class="page">Troubleshooting &amp; limits</h1>
+  <p class="lede">Start with the first problem below. Every fix uses commands that only read.</p>
+</section>
+
+<section id="nothing-found">
+  <h2>“No sessions found”, or a tool is missing</h2>
+  <p>Work down this list. Do not guess at paths.</p>
+  <ol class="steps">
+    <li><h3>What does crossmem see?</h3>
+      <pre><code>crossmem scan            # every store, whether it exists, file count, bytes
+crossmem scan --json</code></pre>
+      <p class="mut"><code>exists: true</code> with <code>files: 0</code> means the directory is real but the tool has not written a session there yet. That is a different problem from a missing path.</p></li>
+    <li><h3>Where is it looking?</h3>
+      <pre><code>crossmem config          # every candidate path per store, and which exist
+crossmem config --json</code></pre></li>
+    <li><h3>Is the tool relocated?</h3>
+      <p>These variables win over the defaults: <code>$CLAUDE_CONFIG_DIR</code>, <code>$CODEX_HOME</code>, <code>$DEVIN_HOME</code>, <code>$DEVIN_DB_PATH</code>. If you moved a tool's data directory that is usually the whole answer.</p></li>
+    <li><h3>Point crossmem at the real location</h3>
+      <pre><code>crossmem config --init   # writes a starter ~/.config/crossmemcli/config.json</code></pre>
+      <pre><code>{cfg}</code></pre>
+      <p class="mut"><code>extraStores</code> adds a location and keeps the built-ins; <code>stores</code> replaces them. Prefer <code>extraStores</code> unless a built-in is actually wrong. <a href={base + '/stores'}>All keys and variables</a>.</p></li>
+    <li><h3>Still nothing</h3>
+      <pre><code>CROSSMEM_DEBUG=1 crossmem scan
+CROSSMEM_LOG=/tmp/crossmem.log crossmem load . --limit 5</code></pre>
+      <p class="mut">Logs describe command flow and read or query failures. They never contain transcript contents.</p></li>
+  </ol>
+</section>
+
+<section id="not-this-folder">
+  <h2>Sessions exist, but not for this folder</h2>
+  <ul>
+    <li>A session belongs to a folder by the working directory recorded inside it. List without a folder and read each row's <code>workspace</code>: <code>crossmem list --provider claude --limit 20</code>.</li>
+    <li>In a git worktree, the repo's other worktrees are included. <code>--no-worktrees</code> turns that off.</li>
+    <li>Subagent sessions are hidden by default: add <code>--subagents</code>.</li>
+  </ul>
+</section>
+
+<section id="current-session">
+  <h2>The session I'm in is missing</h2>
+  <p>That is on purpose. Resuming your own live conversation only returns what you already have, so <code>list</code> and <code>load</code> exclude it. Pass <code>--include-current</code> to include it. crossmem detects it from <code>CLAUDE_CODE_SESSION_ID</code> (Claude Code), <code>DEVIN_SESSION_ID</code> (Devin CLI) and <code>CODEX_THREAD_ID</code> (Codex). Copilot and OpenCode export no session id; set <code>CROSSMEM_CURRENT_SESSION</code> (comma-separated, any provider) if you need one excluded.</p>
+</section>
+
+<section id="locked">
+  <h2>“database is locked” or “busy”</h2>
+  <p>Active agents write their stores while crossmem reads. Reads already retry three times on transient errors such as “database is locked”, “busy” and “too many open files”, and never on missing files or permission errors. If one survives the retries, a tool is probably mid-write: wait a moment and run the command again.</p>
+</section>
+
+<section id="override-ignored">
+  <h2>My config override does nothing</h2>
+  <p>An unknown key in <code>config.json</code> is a load error. <code>crossmem config</code> prints it; every other command ignores the bad config and runs on the built-in paths. Run <code>crossmem config</code> first. Keys are <code>provider:kind</code> as printed by <code>scan</code>, or a bare <code>provider</code> for its primary store.</p>
+</section>
+
+<section id="skill">
+  <h2>The agent skill is not there, or keeps coming back</h2>
+  <pre><code>crossmem install --skills --agents      # install now, and also to ~/.agents/skills
+crossmem uninstall --skills --agents    # remove it; it will not return on its own
+CROSSMEM_NO_SKILL_INSTALL=1 crossmem …  # skip the automatic install for one run</code></pre>
+  <p>The automatic install happens on the first command after an install or upgrade. An unwritable home directory prints one line and the command carries on. Details: <a href={base + '/skill'}>Agent skill</a>.</p>
+</section>
+
+<section id="npm">
+  <h2>npm: “unsupported platform” or “platform package is not installed”</h2>
+  <p>The npm package is a launcher; the binary lives in a per-platform package such as <code>@muthuishere/crossmem-linux-x64</code>. Published platforms: darwin arm64 and x64, linux arm64 and x64, windows x64. If your platform is listed, reinstall with <code>npm install -g @muthuishere/crossmem</code> (not with <code>--omit=optional</code>). If it is not, use <code>go install</code> to build from source.</p>
+</section>
+
+<section id="limits">
+  <h2>Known limits</h2>
+  <ul>
+    <li><strong>Seven providers, no others.</strong> Claude Code, Codex, Copilot in VS Code, Copilot CLI, Devin, OpenCode and Antigravity CLI (<code>agy</code>). Other tools' histories are not read.</li>
+    <li><strong>It does not summarise.</strong> It prints what happened. The consuming agent, or you, decides what matters.</li>
+    <li><strong>Output is bounded.</strong> A summary excerpt allows about 9,000 characters per session and <code>--full</code> about 24,000. Past that the bundle keeps the opening and the latest turns, and marks the elided middle.</li>
+    <li><strong>Local files only.</strong> It reads what is on this machine. Sessions on another machine need <code>sync</code>, or <code>export</code> and <code>import</code>, first.</li>
+    <li><strong>Formats belong to other tools.</strong> If a tool changes how it stores sessions, crossmem needs an update. Open an <a href="https://github.com/muthuishere/crossmemcli/issues">issue</a> with the output of <code>crossmem scan</code>.</li>
+    <li><strong>Devin's old encrypted store is not read.</strong> Devin sessions come from its single <code>sessions.db</code>, used by both the CLI and the desktop app.</li>
+    <li><strong>Zed's Copilot cache</strong> is listed by <code>scan</code> but is not a chat transcript store, so nothing is loaded from it.</li>
+    <li><strong>No Windows on ARM build</strong> is published. Build with <code>go install</code>.</li>
+    <li><strong>Search across all sessions</strong> is not a feature today.</li>
+  </ul>
+</section>
+
+<section id="help">
+  <h2>Still stuck</h2>
+  <p>Open an issue at <a href="https://github.com/muthuishere/crossmemcli/issues">github.com/muthuishere/crossmemcli/issues</a> with <code>crossmem --version</code> and the <code>crossmem scan</code> output for the tool involved. Remove any paths you do not want public.</p>
+</section>
+
+</Base>

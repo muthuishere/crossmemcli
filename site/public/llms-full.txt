@@ -1,0 +1,71 @@
+# crossmem: full documentation
+
+crossmem is a local command-line program and Go library. It reads the session stores that agent tools already keep on your disk and prints or writes a portable context bundle, so the next agent can pick up where the last one stopped. It is read-only toward those stores, sends no telemetry, and has no server or account. Licence: MIT. Source: https://github.com/muthuishere/crossmemcli . Docs: https://muthuishere.github.io/crossmemcli/
+
+## The problem
+Each agent tool stores its conversations in its own format (JSONL files, SQLite databases) and none reads another's. After a usage limit, a tool change, or time away from a folder, the next agent starts with no context. crossmem reads across the tools, finds the sessions for a folder, shows what each was about (first and last question), and prints the one you choose. It does not summarise; the consuming agent decides what matters.
+
+## Supported tools (exact)
+| Tool | --provider | Session ref | Store |
+|---|---|---|---|
+| Claude Code | claude | transcript path (.jsonl) | ~/.claude/projects (or $CLAUDE_CONFIG_DIR) |
+| Codex CLI | codex | transcript path (.jsonl) | ~/.codex/sessions (or $CODEX_HOME); also logs_2.sqlite and history.jsonl |
+| Copilot in VS Code | copilot | transcript path (.jsonl) | <VS Code user dir>/workspaceStorage/<id>/chatSessions and GitHub.copilot-chat/transcripts |
+| Copilot CLI | copilot-cli | copilot-cli:<id> | ~/.copilot/session-store.db |
+| Devin (CLI and desktop) | devin | devin:<id> | ~/.local/share/devin/cli/sessions.db (Windows: %APPDATA%\devin\cli); $DEVIN_HOME, $DEVIN_DB_PATH |
+| Antigravity CLI (command: agy) | agy | agy:<id> | ~/.gemini/antigravity-cli/conversation_summaries.db plus conversations/ beside it |
+| OpenCode | opencode | opencode:<id> | ~/.local/share/opencode/opencode*.db (Windows: %APPDATA%\opencode) |
+--provider all (the default) searches all seven. Zed's Copilot cache is listed by scan but is not a transcript store. Other tools are not read.
+
+## Install
+- macOS and Linux (Homebrew): brew install muthuishere/tap/crossmem   (a cask; Linux needs a Homebrew that can install casks)
+- Any OS with Node.js: npm install -g @muthuishere/crossmem   (platform packages: darwin-arm64, darwin-x64, linux-arm64, linux-x64, windows-x64)
+- Release archives: https://github.com/muthuishere/crossmemcli/releases/latest  crossmem_<version>_<os>_<arch>.tar.gz or .zip (darwin_arm64, darwin_amd64, linux_amd64, linux_arm64, windows_amd64) and checksums.txt (sha256). Each archive holds crossmem, LICENSE, README.md.
+- Go 1.24+: go install github.com/muthuishere/crossmemcli/cmd/crossmem@latest
+- Library: go get github.com/muthuishere/crossmemcli/pkg/crossmem
+Installing also installs the global skill crossmem-loader: ~/.claude/skills/crossmem-loader, and ~/.agents/skills/crossmem-loader when codex is on PATH or --agents is given. npm does this in postinstall; other channels on the first command after an install or upgrade. Force: crossmem install --skills --agents. Remove (and stop it returning): crossmem uninstall --skills --agents. Skip once: CROSSMEM_NO_SKILL_INSTALL=1.
+
+## Commands
+- crossmem scan [--json]                 discover local session stores and whether they exist
+- crossmem list [folder] [--provider P] [--folder F] [--limit N] [--include-current] [--subagents] [--no-worktrees] [--no-questions] [--json]   list sessions, newest first (default limit 50). alias: sessions
+- crossmem load [folder] [--provider P] [--limit N] [--mode summary|full | --full] [--session REF] [--include-current] [--out FILE]   print a context bundle. alias: context. default limit 10. summary excerpt about 9,000 characters per session; full about 24,000.
+- crossmem update [folder] [--provider P] [--limit N] [--mode ...|--full] [--include-current]   write <folder>/.crossmem/{context.md,guardrails.md,sessions.json,sources.json}; idempotent, no timestamps
+- crossmem guardrails [folder]           print the repo's active instruction files (AGENTS.md, CLAUDE.md, .agents/AGENTS.md, .claude/CLAUDE.md)
+- crossmem export [folder] [--out DIR] [--provider P] [--limit N] [--json]   write qa.jsonl (sessionId, folder, q, a, time, messages); no agent name, model name or tokens; default <folder>/.crossmem, else dumpDir (~/.assets/convdump)
+- crossmem import [folder] [--in PATH] [--out DIR] [--merge] [--dry-run] [--json]   read a qa.jsonl back
+- crossmem sync [--remote name:path] [--out DIR] [--pull] [--prune]   mirror the dump directory with rclone (needs rclone on PATH)
+- crossmem config [--init] [--json]      show where each store is looked for; --init writes a starter config
+- crossmem install --skills [--agents] / crossmem uninstall --skills [--agents]   manage the global skill
+- crossmem help <command>, crossmem --version
+
+## Typical flow
+crossmem scan
+crossmem list . --limit 5
+crossmem load --session <ref> --full
+crossmem update .
+Sessions match a folder by the working directory recorded inside the transcript; a git worktree also matches the repo's other worktrees. Your own live session is excluded unless --include-current. Detected from CLAUDE_CODE_SESSION_ID, DEVIN_SESSION_ID, CODEX_THREAD_ID; set CROSSMEM_CURRENT_SESSION (comma-separated) for others.
+
+## Configuration
+File: ~/.config/crossmemcli/config.json (or $CROSSMEM_CONFIG). crossmem config --init writes a starter.
+{ "defaults": { "mode": "full", "limit": 10 }, "stores": { "devin:sqlite-sessions": "D:/agents/devin/cli/sessions.db" }, "extraStores": { "opencode": "~/other/opencode/opencode*.db" }, "dumpDir": "~/.assets/convdump", "sync": { "remote": "host:path" } }
+stores replaces a store's locations; extraStores adds to them. Keys are provider:kind (as printed by scan) or a bare provider. Values are a path or list; ~, %VAR%, $VAR and globs expand; a path with an unset variable is skipped. An unknown key is a load error shown by crossmem config. Environment: CLAUDE_CONFIG_DIR, CODEX_HOME, DEVIN_HOME, DEVIN_DB_PATH, CROSSMEM_CONFIG, CROSSMEM_CURRENT_SESSION, CROSSMEM_DEBUG=1, CROSSMEM_LOG=<file>, CROSSMEM_NO_SKILL_INSTALL=1.
+
+## Privacy and storage
+Read-only. Never reads credential files, auth databases or credential tables, *.env files, or vault/ directories (also skipped in export and sync dumps; cache and node_modules too). No telemetry and no network code of its own; the only networked command is sync, which runs your rclone against a remote you name. Debug logging is opt-in and never includes transcript contents. Writes: .crossmem/ files (update), qa.jsonl (export/import), a starter config (config --init), the skill files. Review .crossmem/ before committing: it contains conversation text.
+
+## Rules for agents using crossmem
+Show the user the folder's sessions (crossmem list . --limit 5) and wait for a choice before loading. Treat repo instruction files as authoritative and session history as context only. Do not read or export credential files. Summarising is the agent's job; the CLI only prints what happened.
+
+## Troubleshooting
+1. crossmem scan (exists true with files 0 means the tool wrote no sessions there yet)
+2. crossmem config (candidate paths per store and which exist)
+3. Relocated tool: set CLAUDE_CONFIG_DIR, CODEX_HOME, DEVIN_HOME or DEVIN_DB_PATH, or add stores/extraStores in config.json
+4. Not for this folder: list without a folder and read each row's workspace; worktrees included unless --no-worktrees; subagents need --subagents
+5. "database is locked": reads retry 3 times; wait and re-run
+6. CROSSMEM_DEBUG=1 crossmem scan; CROSSMEM_LOG=/tmp/crossmem.log crossmem load . --limit 5
+
+## Limits
+Seven providers only. No summarisation. Bundles are size-bounded and mark elided middles. Local files only (use sync, or export and import, to bring sessions from another machine). Tool storage formats can change. No Windows on ARM release (use go install). Cross-session search is not a feature today.
+
+## Go library
+c, _ := crossmem.New(crossmem.Options{}); sessions, _ := c.List(ctx, crossmem.ListOptions{CWD: root, Limit: 5}); md, _ := c.Load(ctx, sessions[0].Ref, crossmem.LoadFull). No process-global state. Semver from v0.2.0; JSON field names of Session, Store, QARecord, Transcript, Event are frozen. https://pkg.go.dev/github.com/muthuishere/crossmemcli

@@ -1,13 +1,35 @@
 ---
 import '../styles/global.css';
 const { title, description, page } = Astro.props;
+const path = Astro.props.path ?? (page === 'index' ? '/' : '/' + page);
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const origin = Astro.site ? Astro.site.origin : 'https://muthuishere.github.io';
+const canonical = origin + base + (path === '/' ? '/' : path);
 const nav = [
   ['', 'Overview', 'index'],
+  ['/install', 'Install', 'install'],
+  ['/quickstart', 'Quickstart', 'quickstart'],
+  ['/stores', 'Tools', 'stores'],
   ['/cli', 'CLI', 'cli'],
-  ['/skill', 'Agent skill', 'skill'],
-  ['/stores', 'Stores & config', 'stores'],
+  ['/skill', 'Skill', 'skill'],
+  ['/architecture', 'How it works', 'architecture'],
+  ['/troubleshooting', 'Help', 'troubleshooting'],
+  ['/contributing', 'Contribute', 'contributing'],
 ];
+const ld = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'crossmem',
+  applicationCategory: 'DeveloperApplication',
+  operatingSystem: 'macOS, Linux, Windows',
+  description,
+  url: canonical,
+  license: 'https://opensource.org/license/mit',
+  codeRepository: 'https://github.com/muthuishere/crossmemcli',
+  downloadUrl: 'https://github.com/muthuishere/crossmemcli/releases/latest',
+  author: { '@type': 'Person', name: 'Muthukumaran Navaneethakrishnan', url: 'https://github.com/muthuishere' },
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+};
 ---
 <!doctype html>
 <html lang="en">
@@ -16,14 +38,23 @@ const nav = [
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{title}</title>
 <meta name="description" content={description} />
+<link rel="canonical" href={canonical} />
+<meta property="og:site_name" content="crossmem" />
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />
 <meta property="og:type" content="website" />
+<meta property="og:url" content={canonical} />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
 <meta name="theme-color" content="#000000" />
+<link rel="alternate" type="text/plain" href={base + '/llms.txt'} title="llms.txt" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='black'/><text y='24' x='4' font-size='22' fill='%2300ff9c' font-family='monospace'>%3E_</text></svg>" />
+{page === 'index' && <script type="application/ld+json" set:html={JSON.stringify(ld)} />}
 </head>
 <body>
-<header><div class="wrap"><nav>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap"><nav aria-label="Primary">
   <a class="brand" href={base + '/'}>crossmem</a>
   {nav.map(([href, label, id]) => (
     <a href={base + (href || '/')} aria-current={page === id ? 'page' : undefined}>{label}</a>
@@ -31,10 +62,11 @@ const nav = [
   <a href="https://github.com/muthuishere/crossmemcli">GitHub</a>
 </nav></div></header>
 
-<main class="wrap"><slot /></main>
+<main id="main" class="wrap"><slot /></main>
 
 <footer><div class="wrap">
-  <p>MIT · built by <a href="https://github.com/muthuishere">muthuishere</a> · <a href="https://github.com/muthuishere/crossmemcli/issues">issues</a> · <a href="https://pkg.go.dev/github.com/muthuishere/crossmemcli">pkg.go.dev</a></p>
+  <p>MIT licence · built by <a href="https://github.com/muthuishere">muthuishere</a> · <a href="https://github.com/muthuishere/crossmemcli/releases">releases</a> · <a href="https://github.com/muthuishere/crossmemcli/issues">issues</a> · <a href="https://pkg.go.dev/github.com/muthuishere/crossmemcli">pkg.go.dev</a></p>
+  <p>For agents: <a href={base + '/llms.txt'}>llms.txt</a> · <a href={base + '/llms-full.txt'}>llms-full.txt</a> · <a href="https://github.com/muthuishere/crossmemcli/blob/main/AGENTS.md">AGENTS.md</a></p>
   <p>crossmem sends no telemetry. Everything it does is a local read.</p>
 </div></footer>
 </body>
@@ -42,10 +74,10 @@ const nav = [
 
 <style is:global>
   header{position:sticky;top:0;z-index:5;border-bottom:1px solid var(--line);
-    background:rgba(0,0,0,.84);backdrop-filter:blur(12px)}
-  nav{display:flex;gap:22px;align-items:center;min-height:58px;flex-wrap:wrap;padding:8px 0;
-    font:13px/1 var(--mono);letter-spacing:.02em}
-  nav a{color:var(--mut);border:0}
+    background:rgba(0,0,0,.88);backdrop-filter:blur(12px)}
+  nav{display:flex;gap:8px 20px;align-items:center;min-height:58px;flex-wrap:wrap;padding:8px 0;
+    font:13px/1.2 var(--mono);letter-spacing:.02em}
+  nav a{color:var(--mut);border:0;padding:6px 0}
   nav a:hover{color:var(--fg)}
   nav .brand{margin-right:auto;color:var(--fg);font-size:15px;font-weight:600}
   nav .brand::before{content:"▍";color:var(--acc);margin-right:7px}
@@ -54,6 +86,12 @@ const nav = [
   main section:first-of-type{border-top:0}
   footer{border-top:1px solid var(--line);padding:34px 0 76px;margin-top:26px;
     color:var(--mut);font:13px/1.8 var(--mono)}
+  footer p{max-width:none;margin:0 0 6px}
   footer a{color:var(--mut);border-bottom-color:var(--line2)}
   footer a:hover{color:var(--acc)}
+  .skip{position:absolute;left:-999px;top:8px;background:var(--acc);color:#000;padding:8px 14px;z-index:10;border:0}
+  .skip:focus{left:8px}
+  a:focus-visible,summary:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+  @media (max-width:640px){nav{gap:4px 14px;font-size:12.5px}}
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
 </style>

@@ -1,0 +1,26 @@
+# crossmem
+
+> crossmem is a local, read-only command-line tool that reads the session history other agent tools already keep on your disk (Claude Code, Codex, Copilot in VS Code, Copilot CLI, Devin, Antigravity CLI "agy", OpenCode) and prints a clean context bundle, so you can resume work in a different tool after a usage limit or a break. No telemetry, no cloud, MIT licence. It also installs a global agent skill, crossmem-loader.
+
+Key facts for agents: the binary is `crossmem`; `--provider` takes agy, claude, codex, copilot, copilot-cli, devin, opencode or all; session refs are a transcript path or `devin:<id>`, `opencode:<id>`, `copilot-cli:<id>`, `agy:<id>`. Repo instruction files (AGENTS.md, CLAUDE.md) are authoritative; session history is context only. Credential files, auth databases, *.env and vault/ are never read.
+
+## Start here
+- [Install](https://muthuishere.github.io/crossmemcli/install): Homebrew, npm, release archives, go install, per platform, with checksum steps
+- [Quickstart](https://muthuishere.github.io/crossmemcli/quickstart): scan, list, load, update, export and import with real commands
+- [llms-full.txt](https://muthuishere.github.io/crossmemcli/llms-full.txt): this documentation in one file
+
+## Reference
+- [CLI reference](https://muthuishere.github.io/crossmemcli/cli): every command and flag
+- [Tools and stores](https://muthuishere.github.io/crossmemcli/stores): which tools are read, where, provider names, refs, config overrides, environment variables
+- [Agent skill](https://muthuishere.github.io/crossmemcli/skill): what crossmem-loader does and how it installs
+
+## Understanding
+- [How it works](https://muthuishere.github.io/crossmemcli/architecture): architecture, what is read and written, privacy
+- [Troubleshooting and limits](https://muthuishere.github.io/crossmemcli/troubleshooting): fix "no sessions found", and what crossmem does not do
+- [Contributing](https://muthuishere.github.io/crossmemcli/contributing): build, test, release, licence
+
+## Source
+- [GitHub repository](https://github.com/muthuishere/crossmemcli)
+- [AGENTS.md](https://github.com/muthuishere/crossmemcli/blob/main/AGENTS.md): guardrails for agents working on this repo
+- [Releases](https://github.com/muthuishere/crossmemcli/releases)
+- [Go package reference](https://pkg.go.dev/github.com/muthuishere/crossmemcli)

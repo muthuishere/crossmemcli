@@ -1,0 +1,71 @@
+---
+import Base from '../layouts/Base.astro';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+<Base
+  page="contributing"
+  title="Contributing to crossmem: build, test, release, licence"
+  description="Build and test crossmem from source, add a provider, run the docs site locally, how a release is cut, and the MIT licence.">
+
+<section>
+  <h1 class="page">Contribute</h1>
+  <p class="lede">crossmem is a small Go program with an Astro docs site. Issues and pull requests are welcome at <a href="https://github.com/muthuishere/crossmemcli">github.com/muthuishere/crossmemcli</a>.</p>
+</section>
+
+<section id="build">
+  <h2>Build and test</h2>
+  <pre><code>git clone https://github.com/muthuishere/crossmemcli
+cd crossmemcli
+task build      # go build -o bin/crossmem ./cmd/crossmem
+task ci         # go test ./... + go vet ./... + build + smoke (--version, --help)</code></pre>
+  <p>No <a href="https://taskfile.dev">Task</a>? The same steps are plain <code>go test ./...</code>, <code>go vet ./...</code> and <code>go build ./cmd/crossmem</code>. Continuous integration runs the tests on Linux, macOS and Windows, because the library's path handling has to hold on every OS.</p>
+  <h3>Layout</h3>
+  <dl class="kv">
+    <dt>cmd/crossmem</dt><dd>entry point</dd>
+    <dt>internal/app</dt><dd>the commands, flags and output</dd>
+    <dt>pkg/crossmem</dt><dd>the public library: providers, scan, list, load, update, export, config</dd>
+    <dt>skills/</dt><dd>the bundled <code>crossmem-loader</code> skill</dd>
+    <dt>npm/</dt><dd>the npm launcher and its five platform packages</dd>
+    <dt>site/</dt><dd>this documentation site</dd>
+    <dt>docs/</dt><dd>design records (ADRs) and the release guide</dd>
+  </dl>
+</section>
+
+<section id="rules">
+  <h2>Ground rules for changes</h2>
+  <ul>
+    <li>Read-only toward other tools' stores. Never open credential files, auth databases, <code>*.env</code> or <code>vault/</code> directories, and keep them out of exports and dumps.</li>
+    <li>The CLI discovers and packages context; it does not summarise. That choice belongs to the agent.</li>
+    <li>Repo instruction files are authoritative; session history is context only.</li>
+    <li>The skill is installed globally, never into a repo.</li>
+    <li>A store's paths live in one place (<code>storeDefinitions</code>, <a href="https://github.com/muthuishere/crossmemcli/blob/main/docs/adr/1-cross-platform-store-resolution.md">ADR 1</a>). Add a provider there and add a reader beside the others in <code>pkg/crossmem</code>.</li>
+    <li>The JSON field names of <code>Session</code>, <code>Store</code>, <code>QARecord</code>, <code>Transcript</code> and <code>Event</code> are frozen: add fields, never rename or remove them.</li>
+  </ul>
+  <p class="mut">These are the same rules as the repo's <a href="https://github.com/muthuishere/crossmemcli/blob/main/AGENTS.md">AGENTS.md</a>, which coding agents read.</p>
+</section>
+
+<section id="docs">
+  <h2>This site</h2>
+  <pre><code>cd site
+npm ci
+npm run dev       # http://localhost:4321/crossmemcli/
+npm run build     # static output in site/dist</code></pre>
+  <p>Pushing a change under <code>site/</code> to <code>main</code> deploys it to GitHub Pages. When a command, flag or provider changes, update <code>site/public/llms.txt</code> and <code>llms-full.txt</code> in the same change so agents get the same facts as people.</p>
+</section>
+
+<section id="release">
+  <h2>Releases</h2>
+  <p>One git tag produces the GitHub release (binaries and checksums), the Homebrew cask and the npm packages. Run <code>task release -- X.Y.Z</code>; it refuses a dirty tree or an existing tag, runs <code>task ci</code>, writes the version everywhere, tags and pushes. The full procedure, including npm trusted publishing, is in <a href="https://github.com/muthuishere/crossmemcli/blob/main/docs/releasing.md">docs/releasing.md</a>.</p>
+</section>
+
+<section id="license">
+  <h2>Licence and links</h2>
+  <p>MIT. Copyright (c) 2026 Muthukumaran Navaneethakrishnan. See <a href="https://github.com/muthuishere/crossmemcli/blob/main/LICENSE">LICENSE</a>.</p>
+  <ul>
+    <li><a href="https://github.com/muthuishere/crossmemcli">Source</a> · <a href="https://github.com/muthuishere/crossmemcli/releases">Releases</a> · <a href="https://github.com/muthuishere/crossmemcli/issues">Issues</a></li>
+    <li><a href="https://pkg.go.dev/github.com/muthuishere/crossmemcli">Go reference</a> · <a href="https://www.npmjs.com/package/@muthuishere/crossmem">npm</a> · <a href="https://github.com/muthuishere/homebrew-tap">Homebrew tap</a></li>
+    <li>Design records: <a href="https://github.com/muthuishere/crossmemcli/tree/main/docs/adr">docs/adr</a></li>
+  </ul>
+</section>
+
+</Base>

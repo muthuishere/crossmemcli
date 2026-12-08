@@ -69,3 +69,20 @@ tr:hover td{background:var(--panel)}
 .steps>li>h3{display:block;margin:0 0 8px;font-size:16.5px}
 
 @media (max-width:640px){p,.lede,ul{max-width:none}}
+
+/* docs pages */
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0 0 18px;font-size:14.5px}
+.kv dt{color:var(--dim);font:600 12px/1.9 var(--mono)}
+.kv dd{margin:0;color:var(--mut)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+details{border:1px solid var(--line);background:var(--panel);padding:2px 16px;margin:0 0 10px}
+summary{cursor:pointer;padding:12px 0;font-weight:600}
+details[open]>summary{border-bottom:1px solid var(--line);margin-bottom:12px}
+.diagram{white-space:pre;font:12.5px/1.55 var(--mono);color:#cfe8d8}
+
+/* long inline code must wrap on narrow screens instead of widening the page */
+@media (max-width:640px){
+  :where(p,li,td,h3,h4,dd) code{white-space:normal;overflow-wrap:anywhere}
+  .kv{grid-template-columns:1fr}
+  pre{max-width:100%}
+}

@@ -1,0 +1,103 @@
+---
+import Base from '../layouts/Base.astro';
+import Term from '../components/Term.astro';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const listOut = `$ crossmem list . --limit 2
+1. codex  (3 hours ago)  2026-12-08 11:40
+  last:      now make the retry limit configurable
+  first:     add retries to the upload client
+  title:     Upload client retries
+  workspace: /home/me/code/myrepo
+  ref:       /home/me/.codex/sessions/2026/12/08/<session>.jsonl
+2. devin  (2 days ago)  2026-12-06 09:12
+  last:      why does the migration fail on a fresh database
+  first:     review the migration order
+  workspace: /home/me/code/myrepo
+  ref:       devin:1a2b3c`;
+const bundle = `$ crossmem load --session devin:1a2b3c --full
+# CrossMem Context Bundle
+
+Generated: 2026-12-08T14:51:27Z
+Searched: claude, codex, copilot, copilot-cli, devin, agy, opencode
+Folder: .
+Mode: full
+Sessions: 1
+
+## devin: Review the migration order
+
+- Modified: 2026-12-06T09:12:00+05:30
+- Workspace: \`/home/me/code/myrepo\`
+
+user: review the migration order
+assistant: …`;
+---
+<Base
+  page="quickstart"
+  title="crossmem quickstart: resume a session in another agent tool"
+  description="Real crossmem commands, start to finish: scan your agent tools' stores, list a folder's sessions, load one, persist context into the repo, and export or import conversations.">
+
+<section>
+  <h1 class="page">Quickstart</h1>
+  <p class="lede">You hit a limit in one agent tool and want to continue in another. Five minutes, real commands. <a href={base + '/install'}>Install first</a> if <code>crossmem --version</code> fails.</p>
+  <p class="mut">Output below keeps the real format; the sessions, titles and paths are made up.</p>
+</section>
+
+<section id="scan">
+  <h2>1. See what crossmem can find</h2>
+  <Term title="~">`crossmem scan`</Term>
+  <p>One block per store: the path, its <code>kind</code>, whether it <code>exists</code>, how many files and bytes. Nothing is read from inside the transcripts. If a tool you use is missing, see <a href={base + '/troubleshooting'}>Troubleshooting</a>.</p>
+</section>
+
+<section id="list">
+  <h2>2. List this folder's sessions, across every tool</h2>
+  <Term title="~/code/myrepo">{listOut}</Term>
+  <p>Sessions are matched to the folder by the working directory recorded inside each transcript. A git worktree also matches the repo's other worktrees (<code>--no-worktrees</code> turns that off). Your own live session is left out unless you add <code>--include-current</code>.</p>
+  <p class="mut">Narrow it to one tool with <code>--provider claude|codex|copilot|copilot-cli|devin|agy|opencode</code>. Add <code>--json</code> for a script or an agent to read.</p>
+</section>
+
+<section id="load">
+  <h2>3. Load the one you want</h2>
+  <Term title="~/code/myrepo">{bundle}</Term>
+  <p>Pass the <code>ref</code> from step 2. The bundle goes to stdout: paste it into the next agent, pipe it, or write it with <code>--out context.md</code>. Without <code>--full</code> you get a shorter summary excerpt.</p>
+  <pre><code>crossmem load . --limit 1                     # latest session for this folder
+crossmem load . --provider codex --limit 5    # the five latest Codex sessions
+crossmem load . --out .crossmem/context.md    # to a file</code></pre>
+</section>
+
+<section id="guardrails">
+  <h2>4. Repo rules stay authoritative</h2>
+  <Term title="~/code/myrepo">`crossmem guardrails .`</Term>
+  <p>Prints the repo's active instruction files (<code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>.agents/AGENTS.md</code>, <code>.claude/CLAUDE.md</code>). Bundles tell the next agent to treat those as instructions and the session history as context only.</p>
+</section>
+
+<section id="persist">
+  <h2>5. Persist it, so nobody pays twice</h2>
+  <Term title="~/code/myrepo">`crossmem update .`</Term>
+  <p>Writes <code>.crossmem/context.md</code>, <code>guardrails.md</code>, <code>sessions.json</code> and <code>sources.json</code>. Re-running with nothing new changes no file, so the folder is safe to commit.</p>
+</section>
+
+<section id="agent">
+  <h2>6. Or let your agent do it</h2>
+  <p>The installed <code>crossmem-loader</code> skill makes steps 2 and 3 something you ask for in plain words: “where did I leave off?”, “resume from Codex”. The skill lists the sessions first and waits for you to pick one. <a href={base + '/skill'}>Details</a>.</p>
+</section>
+
+<section id="export">
+  <h2>7. Export and import conversations</h2>
+  <pre><code>crossmem export .                              # this folder's sessions to .crossmem/qa.jsonl
+crossmem export --out ~/conversations          # every session on the machine
+crossmem import . --in ~/conversations --merge --dry-run   # preview before writing
+crossmem import . --in ~/conversations --merge             # append pairs not already there</code></pre>
+  <p>Each <code>qa.jsonl</code> line has <code>sessionId</code>, <code>folder</code>, <code>q</code>, <code>a</code>, <code>time</code> and <code>messages</code>. It carries no agent name, no model name and no tokens. To mirror raw stores between machines there is <code>crossmem sync</code> (needs <code>rclone</code>).</p>
+</section>
+
+<section id="next">
+  <h2>Next</h2>
+  <ul>
+    <li><a href={base + '/cli'}>CLI reference</a>: every command and flag.</li>
+    <li><a href={base + '/stores'}>Tools &amp; stores</a>: what is read, where, and how to point crossmem somewhere else.</li>
+    <li><a href={base + '/architecture'}>How it works</a>: data flow, storage and privacy.</li>
+  </ul>
+</section>
+
+</Base>

@@ -4,7 +4,7 @@ import Term from '../components/Term.astro';
 import Card from '../components/Card.astro';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-const tools = ['Claude Code', 'Codex', 'Devin', 'Copilot · VS Code', 'Copilot · CLI', 'OpenCode'];
+const tools = ['Claude Code', 'Codex', 'Devin', 'Copilot · VS Code', 'Copilot · CLI', 'Antigravity (agy)', 'OpenCode'];
 
 const demo = `$ crossmem list . --limit 3
 1. claude · 15 hours ago · export conversations as q&a
@@ -33,19 +33,37 @@ const adrs = [
 ---
 <Base
   page="index"
-  title="crossmem — portable context across your agent tools"
-  description="A local-first CLI and an agent skill that make your context portable across Claude Code, Codex, Devin, Copilot and OpenCode.">
+  title="crossmem: resume your work in any agent tool"
+  description="Local CLI that carries your session context across Claude Code, Codex, Devin, Copilot, Antigravity and OpenCode. Resume after a limit. No cloud, no telemetry.">
 
 <section class="hero">
   <h1>Stop re-explaining your work to the next agent.</h1>
   <p class="lede">You hit a usage limit in Codex, reopen the folder in Claude Code, and spend twenty minutes rebuilding context you already paid for. <strong>crossmem</strong> reads the session stores those tools already keep on your disk and hands the next one a clean brief. Installing it installs the agent skill too — so your agent does this without being asked.</p>
   <div class="cta">
-    <a class="btn primary" href="#install">Install</a>
+    <a class="btn primary" href={base + '/install'}>Install</a>
+    <a class="btn" href={base + '/quickstart'}>Quickstart</a>
     <a class="btn" href={base + '/skill'}>The agent skill</a>
     <a class="btn" href="https://github.com/muthuishere/crossmemcli">Source</a>
   </div>
   <Term title="~/code/myrepo">{demo}</Term>
   <div>{tools.map((t) => <span class="tag">{t}</span>)}</div>
+</section>
+
+<section id="tools">
+  <h2>Works with</h2>
+  <table>
+    <thead><tr><th>Tool</th><th><code>--provider</code></th><th>Reads</th></tr></thead>
+    <tbody>
+      <tr><td>Claude Code</td><td><code>claude</code></td><td>JSONL transcripts</td></tr>
+      <tr><td>Codex CLI</td><td><code>codex</code></td><td>JSONL sessions</td></tr>
+      <tr><td>Copilot in VS Code</td><td><code>copilot</code></td><td>chat and transcript JSONL</td></tr>
+      <tr><td>Copilot CLI</td><td><code>copilot-cli</code></td><td>SQLite session store</td></tr>
+      <tr><td>Devin (CLI and desktop)</td><td><code>devin</code></td><td>SQLite <code>sessions.db</code></td></tr>
+      <tr><td>Antigravity CLI</td><td><code>agy</code></td><td>SQLite conversation files</td></tr>
+      <tr><td>OpenCode</td><td><code>opencode</code></td><td>SQLite databases</td></tr>
+    </tbody>
+  </table>
+  <p class="mut">Paths per OS, refs and overrides: <a href={base + '/stores'}>Tools &amp; stores</a>. macOS, Linux and Windows.</p>
 </section>
 
 <section id="halves">
@@ -90,7 +108,7 @@ const adrs = [
     <li>
       <h3>Load the one you picked</h3>
       <pre><code>crossmem load --session &lt;ref&gt; --full</code></pre>
-      <p class="mut">The ref is the handle from <code>list</code> — a transcript path, or <code>devin:&lt;id&gt;</code> / <code>opencode:&lt;id&gt;</code> / <code>copilot-cli:&lt;id&gt;</code>. Loading is identical whether that session lived in a JSONL file or a database.</p>
+      <p class="mut">The ref is the handle from <code>list</code> — a transcript path, or <code>devin:&lt;id&gt;</code> / <code>opencode:&lt;id&gt;</code> / <code>copilot-cli:&lt;id&gt;</code> / <code>agy:&lt;id&gt;</code>. Loading is identical whether that session lived in a JSONL file or a database.</p>
     </li>
     <li>
       <h3>Persist it so nobody pays twice</h3>
@@ -119,6 +137,19 @@ const adrs = [
     <li><code>export</code> writes a nameless corpus: no agent name, no model name, no tokens.</li>
     <li>No telemetry. Every operation is a local read; debug logging is opt-in and never logs transcript contents.</li>
   </ul>
+</section>
+
+<section id="docs">
+  <h2>Documentation</h2>
+  <div class="grid">
+    <Card title="Install"><p>Homebrew, npm, release archives and <code>go install</code>, per platform.</p><p><a href={base + '/install'}>Install →</a></p></Card>
+    <Card title="Quickstart"><p>Scan, list, load, persist, export, with real commands.</p><p><a href={base + '/quickstart'}>Quickstart →</a></p></Card>
+    <Card title="CLI reference"><p>Every command and flag.</p><p><a href={base + '/cli'}>CLI →</a></p></Card>
+    <Card title="Tools &amp; stores"><p>What is read, where, and how to override it.</p><p><a href={base + '/stores'}>Stores →</a></p></Card>
+    <Card title="How it works"><p>Architecture, storage and privacy.</p><p><a href={base + '/architecture'}>Architecture →</a></p></Card>
+    <Card title="Troubleshooting &amp; limits"><p>When nothing is found, and what crossmem does not do.</p><p><a href={base + '/troubleshooting'}>Help →</a></p></Card>
+  </div>
+  <p class="mut">Agents: <a href={base + '/llms.txt'}>llms.txt</a> is an index of these pages, and <a href={base + '/llms-full.txt'}>llms-full.txt</a> has the commands and facts in one file.</p>
 </section>
 
 <section id="library">
