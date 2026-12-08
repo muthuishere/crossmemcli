@@ -28,12 +28,12 @@ tasks:
   snapshot:
     desc: Build a local multi-platform snapshot
     cmds:
-      - goreleaser release --snapshot --clean --skip=publish
+      - HOMEBREW_TAP_GITHUB_TOKEN="${HOMEBREW_TAP_GITHUB_TOKEN:-}" goreleaser release --snapshot --clean --skip=publish
 
   release:dry-run:
     desc: Dry-run GoReleaser
     cmds:
-      - goreleaser release --snapshot --clean --skip=publish --verbose
+      - HOMEBREW_TAP_GITHUB_TOKEN="${HOMEBREW_TAP_GITHUB_TOKEN:-}" goreleaser release --snapshot --clean --skip=publish --verbose
 
   release:
     desc: 'Cut a release: task release -- 0.2.2 (syncs npm versions, tags, pushes)'

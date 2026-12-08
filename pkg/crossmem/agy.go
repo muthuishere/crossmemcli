@@ -147,7 +147,7 @@ func agyWorkspace(uris string) string {
 	if windowsFileURIPath.MatchString(p) {
 		p = strings.TrimPrefix(p, "/")
 	}
-	return p
+	return filepath.FromSlash(p)
 }
 
 func parseAgyTime(value string) time.Time {
