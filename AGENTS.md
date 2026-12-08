@@ -8,6 +8,12 @@
 - Skill activation is global-only: `crossmem install --skills` and `crossmem uninstall --skills`.
 - Do not add repo-local skill install behavior by default; this product is for global, cross-repo agent memory.
 
+## Docs site
+
+- The docs live in `site/` (Astro) and deploy to https://muthuishere.github.io/crossmemcli/ when `site/` changes on `main`.
+- Agent-readable copies: `site/public/llms.txt` (index) and `site/public/llms-full.txt` (commands, providers, config, limits in one file). When a command, flag, provider or install channel changes, update both in the same change as the pages.
+- Document only what the code does. A planned feature is not a feature: leave it out until it ships.
+
 <!-- ctx-optimize:begin -->
 <ctx-optimize>
   <precondition>Run `command -v ctx-optimize` first. If it is NOT installed, IGNORE this entire
