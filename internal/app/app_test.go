@@ -77,7 +77,7 @@ func TestExportHelpListsFormatsAndFilters(t *testing.T) {
 			t.Fatalf("export help still mentions %q:\n%s", leaked, out)
 		}
 	}
-	for _, want := range []string{"qa.jsonl", "sessionId", "folder", "import", "train.jsonl", "--format", "--since", "--until", "--exclude", "--min-chars"} {
+	for _, want := range []string{"qa.jsonl", "sessionId", "folder", "import", "train.jsonl", "--format", "--since", "--until", "--exclude", "--min-chars", "--replace", "--replace-file"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("export help missing %q:\n%s", want, out)
 		}

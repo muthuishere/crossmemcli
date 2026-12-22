@@ -40,10 +40,10 @@ Repo instruction files (`AGENTS.md`, `CLAUDE.md`, `.agents/AGENTS.md`, `.claude/
 `export` writes one `qa.jsonl` of every question, answer and the tools in between, with no agent name, no model name and no tokens; `import` reads it back. For fine-tuning, `--format chat` writes `train.jsonl`, one question and answer per line. Filters work with both formats:
 
 ```sh
-crossmem export --format chat --out ~/conversations --since 2026-06-01 --exclude '^Reply with exactly' --min-chars 20
+crossmem export --format chat --out ~/conversations --since 2026-06-01 --exclude '^Reply with exactly' --min-chars 20 --replace 'jane doe|jane=>USER'
 ```
 
-Conversations are not redacted, so review the file before you share it.
+`--replace` (or `--replace-file`) rewrites names and paths everywhere in the output. Secrets are not detected for you, so review the file before you share it.
 
 ## As a Go library
 

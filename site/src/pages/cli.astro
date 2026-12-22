@@ -114,12 +114,14 @@ crossmem export --format chat --out ~/conversations --since 2026-06-01 --exclude
     <tr><td><code>--format qa|chat</code></td><td><code>qa</code> (default) writes <code>qa.jsonl</code>; <code>chat</code> writes <code>train.jsonl</code> and skips pairs with no question or no answer</td></tr>
     <tr><td><code>--since</code>, <code>--until</code></td><td>keep pairs in this date range, <code>YYYY-MM-DD</code>, both days included, in UTC</td></tr>
     <tr><td><code>--exclude &lt;regex&gt;</code></td><td>drop pairs whose question or answer matches; repeatable</td></tr>
-    <tr><td><code>--min-chars &lt;number&gt;</code></td><td>drop pairs whose question or answer is shorter</td></tr>
+    <tr><td><code>--min-chars &lt;number&gt;</code></td><td>drop pairs whose answer is shorter</td></tr>
+    <tr><td><code>--replace &lt;FROM=&gt;TO&gt;</code></td><td>rewrite text matching the case-insensitive regex <code>FROM</code>, before the filters; repeatable. <a href={base + "/export#replace"}>Rules and escaping</a></td></tr>
+    <tr><td><code>--replace-file &lt;file&gt;</code></td><td>read those rules from a file, one per line; <code>#</code> starts a comment line</td></tr>
     <tr><td><code>--provider</code>, <code>--limit</code></td><td>read one tool, or only the most recent sessions</td></tr>
     <tr><td><code>--out &lt;dir&gt;</code></td><td>destination <em>directory</em></td></tr>
     <tr><td><code>--json</code></td><td>print the result as JSON</td></tr>
   </table>
-  <p>With a filter or <code>--format chat</code>, the pairs kept and dropped by each filter are printed to stderr. Each <code>qa.jsonl</code> line:</p>
+  <p>With a filter or <code>--format chat</code>, the pairs kept and dropped by each filter are printed to stderr. So is the count for each replace rule. Each <code>qa.jsonl</code> line:</p>
 <pre><code>{snip0}</code></pre>
   <p class="mut">Reach for it when you want a training corpus, a RAG corpus, or to carry conversations to another machine. <a href={base + "/export"}>Export guide →</a></p>
 </section>

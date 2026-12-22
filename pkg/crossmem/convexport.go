@@ -52,8 +52,12 @@ type ConvExportOptions struct {
 	// Exclude drops a pair when any of these regular expressions matches its
 	// question or its answer.
 	Exclude []string
-	// MinChars drops a pair when its question or its answer is shorter.
+	// MinChars drops a pair when its answer is shorter.
 	MinChars int
+	// Replace rewrites text with FROM=>TO rules, in order, before the filters
+	// above run. FROM is a case-insensitive regular expression; TO may use $1.
+	// It covers every text field written, but not sessionId or time.
+	Replace []string
 }
 
 // ConvExportResult is what conversation export wrote. QAFile is the file written
@@ -64,7 +68,8 @@ type ConvExportResult struct {
 	QAPairs  int    `json:"qaPairs"`
 	QAFile   string `json:"qaFile"`
 
-	Dropped *ConvExportDropped `json:"dropped,omitempty"`
+	Dropped  *ConvExportDropped `json:"dropped,omitempty"`
+	Replaced []ConvReplaceCount `json:"replaced,omitempty"`
 }
 
 // exportConversations writes one qa.jsonl (or train.jsonl) of Q&A across sessions. Workers
@@ -142,7 +147,8 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 	var wg sync.WaitGroup
 	var pairs atomic.Int64
 	var dropped ConvExportDropped
-	var droppedMu sync.Mutex
+	replaced := make([]int, len(filter.replace))
+	var countsMu sync.Mutex
 
 	for i := range sessions {
 		session := sessions[i]
@@ -152,11 +158,19 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			for _, pair := range c.sessionQA(session) {
+				counts := filter.rewrite(&pair)
 				if reason := filter.check(pair); reason != keepPair {
-					droppedMu.Lock()
+					countsMu.Lock()
 					dropped.add(reason)
-					droppedMu.Unlock()
+					countsMu.Unlock()
 					continue
+				}
+				if len(counts) > 0 {
+					countsMu.Lock()
+					for i, n := range counts {
+						replaced[i] += n
+					}
+					countsMu.Unlock()
 				}
 				line, err := marshalLine(filter.record(pair))
 				if err != nil {
@@ -203,6 +217,9 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 	}
 	if filter.active() {
 		result.Dropped = &dropped
+	}
+	for i, n := range replaced {
+		result.Replaced = append(result.Replaced, ConvReplaceCount{Rule: opts.Replace[i], Count: n})
 	}
 	return result, nil
 }

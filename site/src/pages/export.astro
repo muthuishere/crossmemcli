@@ -8,10 +8,20 @@ const pair = `{"messages":[{"role":"user","content":"add retries to the upload c
 
 const filtered = `crossmem export --format chat --out ~/conversations \\
   --since 2026-06-01 --until 2026-11-30 \\
-  --exclude '^Reply with exactly' --exclude 'internal-client' \\
+  --exclude '^Reply with exactly' \\
+  --replace-file rules.txt \\
   --min-chars 20`;
 
+const rules = `# names: put the longer one first
+jane doe|jane=>USER
+# home folders on macOS and Linux
+/(Users|home)/[^/\\s"]+=>/$1/USER`;
+
+const inline = `crossmem export . --format chat --replace 'jane doe|jane=>USER'`;
+
 const kept = `Kept 812 pairs. Dropped: 204 empty, 96 --since, 41 --until, 37 --exclude, 58 --min-chars
+Replaced 143: jane doe|jane=>USER
+Replaced 389: /(Users|home)/[^/\\s"]+=>/$1/USER
 Exported 130 sessions, 812 Q&A pairs to /home/me/conversations/train.jsonl`;
 
 const line = `{"sessionId": "7c1e…",
@@ -64,19 +74,36 @@ crossmem import --in ~/conversations             # write it`;
     <tbody>
       <tr><td><code>--since</code>, <code>--until</code></td><td>keep a date range; both days are included, in UTC</td></tr>
       <tr><td><code>--exclude</code></td><td>drop a pair when the question or answer matches this <a href="https://pkg.go.dev/regexp/syntax">regular expression</a>; repeat it for more, and start with <code>(?i)</code> to ignore case</td></tr>
-      <tr><td><code>--min-chars</code></td><td>drop a pair when the question or the answer is shorter than this</td></tr>
+      <tr><td><code>--min-chars</code></td><td>drop a pair when the answer is shorter than this; short questions are kept</td></tr>
+      <tr><td><code>--replace</code>, <code>--replace-file</code></td><td>rewrite text before the filters run, <a href="#replace">as shown below</a></td></tr>
       <tr><td><code>--provider</code></td><td>read one tool only, such as <code>codex</code></td></tr>
       <tr><td><code>--limit</code></td><td>read only the most recent sessions</td></tr>
     </tbody>
   </table>
-  <p>It then tells you what each filter dropped (made-up numbers):</p>
+  <p>It then tells you what each filter dropped and each rule replaced (made-up numbers):</p>
   <pre><code>{kept}</code></pre>
   <p class="mut">Some tools record no time per question. Those pairs use the session's last-modified time.</p>
 </section>
 
+<section id="replace">
+  <h2>Replace names and paths</h2>
+  <p>A rule is <code>FROM=&gt;TO</code>. Put rules in a file, one per line, as in this <code>rules.txt</code>:</p>
+  <pre><code>{rules}</code></pre>
+  <p>Or pass one on the command line, and repeat the flag for more:</p>
+  <Term title="~/code/myrepo">{inline}</Term>
+  <ul>
+    <li>Rules cover all the text written: questions, answers, every message with its tool names and output, and the folder. Only <code>sessionId</code> and <code>time</code> stay as they are.</li>
+    <li>They run in order, before the filters, so <code>--exclude</code> and <code>--min-chars</code> see the new text.</li>
+    <li><code>FROM</code> is a regular expression that ignores case. Start it with <code>(?-i)</code> to match case.</li>
+    <li><code>TO</code> can use a group from <code>FROM</code> as <code>$1</code>. Write <code>$&#123;1&#125;</code> before a letter, digit or underscore, and <code>$$</code> for a dollar sign. Leave <code>TO</code> empty to delete the match.</li>
+    <li>To match a literal <code>=&gt;</code>, write <code>\=&gt;</code> in <code>FROM</code>. In <code>TO</code> it needs no escape. Spaces around the separator are ignored.</li>
+    <li>In a file, a line starting with <code>#</code> is a comment. Write <code>\#</code> to start a rule with one.</li>
+  </ul>
+</section>
+
 <section id="review">
   <h2>Review it before you share it</h2>
-  <div class="note"><p><strong>Read the file before you upload, share or commit it.</strong> crossmem never opens credential files, <code>*.env</code> files or <code>vault/</code> folders. But it does not redact conversations: a key you pasted into a prompt, or a secret your agent repeated, is in the export as text.</p></div>
+  <div class="note"><p><strong>Read the file before you upload, share or commit it.</strong> crossmem never opens credential files, <code>*.env</code> files or <code>vault/</code> folders. But it does not look for secrets in conversations: a key you pasted into a prompt, or one your agent repeated, is in the export as text unless one of your rules replaces it.</p></div>
   <p>The export stays on your machine; crossmem uploads nothing. It adds no agent name, model name or token counts. Some providers limit training on their models' output, so check the terms of the tools you used.</p>
 </section>
 

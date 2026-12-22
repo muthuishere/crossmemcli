@@ -110,6 +110,26 @@ func TestE2ECLIListLoadExportClaudeCodexDevin(t *testing.T) {
 		t.Fatalf("a plain export must stay quiet on stderr, got %q", expErr.String())
 	}
 
+	rules := filepath.Join(t.TempDir(), "rules.txt")
+	mustWriteCLI(t, rules, "# order matters\nfirst=>second\n")
+	var repOut, repErr bytes.Buffer
+	if err := Run([]string{"export", "--replace", "CLAUDE e2e=>first", "--replace-file", rules, "--replace", "second=>third", workspace, "--provider", "claude", "--out", outDir}, &repOut, &repErr); err != nil {
+		t.Fatalf("export replace: %v", err)
+	}
+	replaced, err := os.ReadFile(filepath.Join(outDir, "qa.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(replaced), "third question") || strings.Contains(string(replaced), "claude e2e") {
+		t.Fatalf("rules must run in command-line order: %s", replaced)
+	}
+	if want := "Replaced 4: CLAUDE e2e=>first\nReplaced 4: first=>second\nReplaced 4: second=>third\n"; repErr.String() != want {
+		t.Fatalf("stderr = %q, want %q", repErr.String(), want)
+	}
+	if err := Run([]string{"export", "--replace-file", rules + ".missing"}, &repOut, &repErr); err == nil {
+		t.Fatal("a missing replace file must be an error")
+	}
+
 	var grokOut, grokErr bytes.Buffer
 	if err := Run([]string{"list", workspace, "--provider", "grok", "--json"}, &grokOut, &grokErr); err != nil {
 		t.Fatalf("list grok: %v", err)

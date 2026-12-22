@@ -17,6 +17,7 @@ crossmem export --out ~/conversations          # whole machine
 crossmem export --provider claude --json
 crossmem export . --format chat                # training pairs → .crossmem/train.jsonl
 crossmem export --format chat --out ~/conversations --since 2026-06-01 --until 2026-11-30 --exclude '^Reply with exactly' --min-chars 20
+crossmem export . --format chat --replace 'jane doe|jane=>USER' --replace-file rules.txt
 ```
 
 Pass a folder to keep only sessions whose working directory is that folder.
@@ -27,9 +28,14 @@ folder is passed, else `dumpDir` from config / `~/.assets/convdump`.
 
 Filters work with both formats: `--since` / `--until` (inclusive UTC days),
 `--exclude <regex>` (repeatable, matches question or answer) and `--min-chars`
-(drops a pair when either side is shorter). Kept and dropped counts go to stderr;
-show them to the user. Text is not redacted, so tell the user to review the file
-before sharing it.
+(drops a pair whose answer is shorter). Kept and dropped counts go to stderr;
+show them to the user.
+
+`--replace 'FROM=>TO'` (repeatable) and `--replace-file` (one rule per line, `#`
+comments) rewrite names and home paths in every text field, before the filters.
+FROM is a case-insensitive regex, TO may use `$1`, and `\=>` is a literal `=>` in
+FROM. The count per rule goes to stderr; a rule with 0 matched nothing. Secrets
+are not detected, so tell the user to review the file before sharing it.
 
 Use this when the user wants a training corpus, a RAG corpus, or to carry
 conversations to another machine.

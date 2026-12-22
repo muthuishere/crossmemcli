@@ -32,6 +32,13 @@ func exportFixture(t *testing.T) {
 		turn("user", "2026-12-11T09:00:00Z", "Reply with exactly PONG and nothing else") +
 		turn("assistant", "2026-12-11T09:00:05Z", "PONG PONG PONG") +
 		turn("user", "2026-12-12T09:00:00Z", "a question nobody answered")
+	useClaudeStore(t, root, body)
+}
+
+// useClaudeStore writes body as one transcript under root and points the
+// default client at it.
+func useClaudeStore(t *testing.T, root, body string) {
+	t.Helper()
 	path := filepath.Join(root, "-work-repo", "s1.jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -96,8 +103,8 @@ func TestExportFilters(t *testing.T) {
 		{"one day", ConvExportOptions{Since: "2026-12-05", Until: "2026-12-05"}, 1, ConvExportDropped{Since: 1, Until: 3}},
 		{"exclude matches q", ConvExportOptions{Exclude: []string{"^Reply with exactly"}}, 4, ConvExportDropped{Exclude: 1}},
 		{"exclude matches a, repeatable", ConvExportOptions{Exclude: []string{"PONG$", "missing import"}}, 3, ConvExportDropped{Exclude: 2}},
-		{"min chars needs both sides", ConvExportOptions{MinChars: 4}, 3, ConvExportDropped{MinChars: 2}},
-		{"combined", ConvExportOptions{Since: "2026-12-05", Exclude: []string{"^Reply"}, MinChars: 4}, 1, ConvExportDropped{Since: 1, Exclude: 1, MinChars: 2}},
+		{"min chars checks the answer only", ConvExportOptions{MinChars: 15}, 3, ConvExportDropped{MinChars: 2}},
+		{"combined", ConvExportOptions{Since: "2026-12-05", Exclude: []string{"^Reply"}, MinChars: 4}, 2, ConvExportDropped{Since: 1, Exclude: 1, MinChars: 1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -148,6 +155,7 @@ func TestExportRejectsBadOptions(t *testing.T) {
 		{Since: "2026-12-10", Until: "2026-12-01"},
 		{Exclude: []string{"("}},
 		{MinChars: -1},
+		{Replace: []string{"no separator"}},
 	} {
 		opts.Out = filepath.Join(t.TempDir(), "out")
 		if _, err := ExportConversations(opts); err == nil {

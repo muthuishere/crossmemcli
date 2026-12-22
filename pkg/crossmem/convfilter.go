@@ -70,6 +70,7 @@ type convFilter struct {
 	until    string
 	exclude  []*regexp.Regexp
 	minChars int
+	replace  []replaceRule
 }
 
 func newConvFilter(opts ConvExportOptions) (convFilter, error) {
@@ -102,6 +103,13 @@ func newConvFilter(opts ConvExportOptions) (convFilter, error) {
 		}
 		f.exclude = append(f.exclude, re)
 	}
+	for _, text := range opts.Replace {
+		rule, err := parseReplaceRule(text)
+		if err != nil {
+			return f, err
+		}
+		f.replace = append(f.replace, rule)
+	}
 	return f, nil
 }
 
@@ -131,7 +139,7 @@ func (f convFilter) check(pair QARecord) dropReason {
 			return dropExclude
 		}
 	}
-	if utf8.RuneCountInString(q) < f.minChars || utf8.RuneCountInString(a) < f.minChars {
+	if utf8.RuneCountInString(a) < f.minChars {
 		return dropMinChars
 	}
 	return keepPair
