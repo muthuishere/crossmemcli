@@ -29,7 +29,8 @@ func EffectiveStores() []StoreCandidate { return defaultClient().effectiveStores
 // UserDefaults returns the defaults block of the user config.
 func UserDefaults() Defaults { return defaultClient().userDefaults() }
 
-// ExportConversations writes every session's Q&A to one qa.jsonl.
+// ExportConversations writes sessions' Q&A to one qa.jsonl, or to train.jsonl
+// with ExportFormatChat, after applying the filters in opts.
 func ExportConversations(opts ConvExportOptions) (ConvExportResult, error) {
 	return defaultClient().exportConversations(opts)
 }

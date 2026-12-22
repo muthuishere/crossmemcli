@@ -66,7 +66,7 @@ func TestExportImportSyncInHelp(t *testing.T) {
 	}
 }
 
-func TestExportHelpIsQAOnly(t *testing.T) {
+func TestExportHelpListsFormatsAndFilters(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if err := Run([]string{"help", "export"}, &stdout, &stderr); err != nil {
 		t.Fatalf("help export: %v", err)
@@ -77,7 +77,7 @@ func TestExportHelpIsQAOnly(t *testing.T) {
 			t.Fatalf("export help still mentions %q:\n%s", leaked, out)
 		}
 	}
-	for _, want := range []string{"qa.jsonl", "sessionId", "folder", "import"} {
+	for _, want := range []string{"qa.jsonl", "sessionId", "folder", "import", "train.jsonl", "--format", "--since", "--until", "--exclude", "--min-chars", "--replace", "--replace-file"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("export help missing %q:\n%s", want, out)
 		}

@@ -15,6 +15,7 @@ import (
 
 const (
 	qaJSONLName      = "qa.jsonl"
+	chatJSONLName    = "train.jsonl"
 	allSessionsLimit = 100000
 	writeBufSize     = 16 << 20
 )
@@ -43,22 +44,44 @@ type ConvExportOptions struct {
 	Provider string
 	CWD      string
 	Limit    int
+	// Format is ExportFormatQA (the default when empty) or ExportFormatChat.
+	Format string
+	// Since and Until bound the pair's time, as inclusive YYYY-MM-DD days in UTC.
+	Since string
+	Until string
+	// Exclude drops a pair when any of these regular expressions matches its
+	// question or its answer.
+	Exclude []string
+	// MinChars drops a pair when its answer is shorter.
+	MinChars int
+	// Replace rewrites text with FROM=>TO rules, in order, before the filters
+	// above run. FROM is a case-insensitive regular expression; TO may use $1.
+	// It covers every text field written, but not sessionId or time.
+	Replace []string
 }
 
-// ConvExportResult is what conversation export wrote.
+// ConvExportResult is what conversation export wrote. QAFile is the file written
+// in either format; Dropped is nil when nothing could be filtered out.
 type ConvExportResult struct {
 	Out      string `json:"out"`
 	Sessions int    `json:"sessions"`
 	QAPairs  int    `json:"qaPairs"`
 	QAFile   string `json:"qaFile"`
+
+	Dropped  *ConvExportDropped `json:"dropped,omitempty"`
+	Replaced []ConvReplaceCount `json:"replaced,omitempty"`
 }
 
-// exportConversations writes one qa.jsonl of full Q&A across sessions. Workers
+// exportConversations writes one qa.jsonl (or train.jsonl) of Q&A across sessions. Workers
 // read transcripts in parallel and a single writer flushes to a temp file that
 // is renamed into place.
 func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, error) {
 	if opts.Provider == "" {
 		opts.Provider = "all"
+	}
+	filter, err := newConvFilter(opts)
+	if err != nil {
+		return ConvExportResult{}, err
 	}
 	out := opts.Out
 	if out == "" && opts.CWD != "" {
@@ -88,7 +111,7 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 		return ConvExportResult{}, err
 	}
 
-	qaPath := filepath.Join(out, qaJSONLName)
+	qaPath := filepath.Join(out, filter.fileName())
 	tmpPath := qaPath + ".tmp"
 	_ = os.Remove(tmpPath)
 	file, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
@@ -123,6 +146,9 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	var pairs atomic.Int64
+	var dropped ConvExportDropped
+	replaced := make([]int, len(filter.replace))
+	var countsMu sync.Mutex
 
 	for i := range sessions {
 		session := sessions[i]
@@ -132,7 +158,21 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			for _, pair := range c.sessionQA(session) {
-				line, err := marshalQA(pair)
+				counts := filter.rewrite(&pair)
+				if reason := filter.check(pair); reason != keepPair {
+					countsMu.Lock()
+					dropped.add(reason)
+					countsMu.Unlock()
+					continue
+				}
+				if len(counts) > 0 {
+					countsMu.Lock()
+					for i, n := range counts {
+						replaced[i] += n
+					}
+					countsMu.Unlock()
+				}
+				line, err := marshalLine(filter.record(pair))
 				if err != nil {
 					continue
 				}
@@ -169,12 +209,19 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 		return ConvExportResult{}, err
 	}
 
-	return ConvExportResult{
+	result := ConvExportResult{
 		Out:      out,
 		Sessions: len(sessions),
 		QAPairs:  int(pairs.Load()),
 		QAFile:   qaPath,
-	}, nil
+	}
+	if filter.active() {
+		result.Dropped = &dropped
+	}
+	for i, n := range replaced {
+		result.Replaced = append(result.Replaced, ConvReplaceCount{Rule: opts.Replace[i], Count: n})
+	}
+	return result, nil
 }
 
 // ConvImportOptions configures ImportConversations.
@@ -486,12 +533,12 @@ func atomicCopy(src, dest string) error {
 
 var qaBufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
-func marshalQA(pair QARecord) ([]byte, error) {
+func marshalLine(record any) ([]byte, error) {
 	buf := qaBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
 	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
-	err := enc.Encode(pair)
+	err := enc.Encode(record)
 	if err != nil {
 		qaBufPool.Put(buf)
 		return nil, err

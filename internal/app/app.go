@@ -31,7 +31,7 @@ Commands:
   context [options] [folder]              alias for load
   update [options] [folder]               write .crossmem/context.md and source manifests
   guardrails [folder]                     print active repo instruction file references
-  export [options] [folder]               write qa.jsonl of every session (no agent/model names)
+  export [options] [folder]               write your sessions as qa.jsonl, or training pairs (no agent/model names)
   import [options] [folder]               import a qa.jsonl into a folder's .crossmem/
   sync [options]                          push (or pull) the dump dir with rclone
   config [options]                        show where each store is looked for, and override it
@@ -48,6 +48,7 @@ Examples:
   crossmem update .
   crossmem export --out ~/conversations
   crossmem export .
+  crossmem export --format chat --out ~/conversations
   crossmem import --in ~/conversations
   crossmem import . --in ~/conversations
   crossmem sync --remote hetzbox:companydata/convdump
@@ -165,12 +166,32 @@ no tokens. Each line is sessionId, folder, q, a, time, messages.
 Pass a folder to keep only sessions whose working directory is that folder
 (writes <folder>/.crossmem/qa.jsonl). Omit it to export the whole machine.
 
-This is the only export format. ` + "`import`" + ` reads the same qa.jsonl back.
+--format chat writes train.jsonl instead: one training pair per line, as
+{"messages":[{"role":"user","content":q},{"role":"assistant","content":a}]}.
+Pairs without a question or an answer are skipped. ` + "`import`" + ` reads qa.jsonl only.
+
+The filters below work with both formats. When one is set, or with --format
+chat, the number of pairs kept and dropped is printed to stderr.
+
+--replace 'FROM=>TO' rewrites text, in both formats: questions, answers, every
+message (tool names and output too) and the folder. FROM is a case-insensitive
+regular expression; TO can use its groups as $1, or ${1} before a letter, digit
+or underscore. Rules run in the order given, before the filters, and the count
+per rule is printed to stderr. Spaces around => are ignored. Write \=> for a
+literal => in FROM, and $$ for a literal $ in TO. sessionId and time are never
+rewritten.
 
 Options:
   --out <dir>                             output directory (default: <folder>/.crossmem, else dumpDir / ~/.assets/convdump)
   --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
   --limit <number>                        max sessions (default: all)
+  --format <qa|chat>                      qa writes qa.jsonl, chat writes train.jsonl (default: qa)
+  --since <YYYY-MM-DD>                    keep pairs from this day on (UTC)
+  --until <YYYY-MM-DD>                    keep pairs up to and including this day (UTC)
+  --exclude <regex>                       drop pairs whose question or answer matches; repeatable
+  --min-chars <number>                    drop pairs whose answer is shorter
+  --replace <FROM=>TO>                    rewrite text that matches FROM; repeatable
+  --replace-file <file>                   read rules from a file, one per line; # starts a comment line; repeatable
   --json                                  print the result as JSON
   -h, --help                              display help for command
 
@@ -179,6 +200,9 @@ Examples:
   crossmem export .
   crossmem export --out ~/conversations
   crossmem export --provider claude --json
+  crossmem export --format chat --since 2026-01-01 --exclude '^Reply with exactly' --min-chars 20
+  crossmem export --replace 'jane doe|jane=>USER' --replace '/(Users|home)/[^/\s"]+=>/$1/USER'
+  crossmem export --format chat --replace-file rules.txt
 `
 
 const importHelpText = `Usage: crossmem import [options] [folder]
@@ -347,7 +371,7 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 	case "update":
 		return runUpdate(args[1:], stdout)
 	case "export":
-		return runExport(args[1:], stdout)
+		return runExport(args[1:], stdout, stderr)
 	case "import":
 		return runImport(args[1:], stdout)
 	case "sync":
@@ -471,7 +495,17 @@ func runUpdate(args []string, stdout io.Writer) error {
 	return nil
 }
 
-func runExport(args []string, stdout io.Writer) error {
+// repeatedFlag collects every value of a flag that may be passed more than once.
+type repeatedFlag []string
+
+func (r *repeatedFlag) String() string { return strings.Join(*r, ", ") }
+
+func (r *repeatedFlag) Set(value string) error {
+	*r = append(*r, value)
+	return nil
+}
+
+func runExport(args []string, stdout io.Writer, stderr io.Writer) error {
 	if isHelpRequest(args) {
 		_, _ = fmt.Fprint(stdout, exportHelpText)
 		return nil
@@ -483,6 +517,20 @@ func runExport(args []string, stdout io.Writer) error {
 	provider := fs.String("provider", "all", "provider")
 	jsonOut := fs.Bool("json", false, "print the result as JSON")
 	limit := fs.Int("limit", 0, "max sessions")
+	format := fs.String("format", crossmem.ExportFormatQA, "qa or chat")
+	since := fs.String("since", "", "first day to keep, YYYY-MM-DD")
+	until := fs.String("until", "", "last day to keep, YYYY-MM-DD")
+	minChars := fs.Int("min-chars", 0, "shortest answer to keep")
+	var exclude repeatedFlag
+	fs.Var(&exclude, "exclude", "regular expression to drop; repeatable")
+	// Both flags append to one list, so rules run in command-line order.
+	var replace repeatedFlag
+	fs.Var(&replace, "replace", "FROM=>TO rule; repeatable")
+	fs.Func("replace-file", "file of FROM=>TO rules; repeatable", func(path string) error {
+		rules, err := crossmem.ReadReplaceFile(path)
+		replace = append(replace, rules...)
+		return err
+	})
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -495,10 +543,23 @@ func runExport(args []string, stdout io.Writer) error {
 		Provider: *provider,
 		CWD:      positional,
 		Limit:    *limit,
+		Format:   *format,
+		Since:    *since,
+		Until:    *until,
+		Exclude:  exclude,
+		MinChars: *minChars,
+		Replace:  replace,
 	})
 	sp.Stop()
 	if err != nil {
 		return err
+	}
+	if d := conv.Dropped; d != nil {
+		fmt.Fprintf(stderr, "Kept %d pairs. Dropped: %d empty, %d --since, %d --until, %d --exclude, %d --min-chars\n",
+			conv.QAPairs, d.Empty, d.Since, d.Until, d.Exclude, d.MinChars)
+	}
+	for _, r := range conv.Replaced {
+		fmt.Fprintf(stderr, "Replaced %d: %s\n", r.Count, r.Rule)
 	}
 	if *jsonOut {
 		return writeJSON(stdout, conv)

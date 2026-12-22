@@ -19,7 +19,7 @@ const snip1 = `{ "dumpDir": "~/.assets/convdump",
     <tr><td><a href="#load"><code>load</code></a> <span class="mut">/ context</span></td><td>print a portable context bundle for a repo or folder</td></tr>
     <tr><td><a href="#update"><code>update</code></a></td><td>write the durable <code>.crossmem/</code> files</td></tr>
     <tr><td><a href="#guardrails"><code>guardrails</code></a></td><td>print the repo's authoritative instruction files</td></tr>
-    <tr><td><a href="#export"><code>export</code></a></td><td>write <code>qa.jsonl</code> of every session (no agent/model names)</td></tr>
+    <tr><td><a href="#export"><code>export</code></a></td><td>write your sessions as <code>qa.jsonl</code>, or as training pairs (no agent/model names)</td></tr>
     <tr><td><a href="#import"><code>import</code></a></td><td>read a <code>qa.jsonl</code> back into a folder</td></tr>
     <tr><td><a href="#sync"><code>sync</code></a></td><td>push or pull a store dump with rclone</td></tr>
     <tr><td><a href="#config"><code>config</code></a></td><td>show where each store is looked for, and override it</td></tr>
@@ -104,13 +104,26 @@ crossmem update /path/to/repo --provider claude --limit 5 --full</code></pre>
 
 <section id="export">
   <h2><code>export [folder]</code></h2>
-  <p>Writes one <code>qa.jsonl</code> of every question, the full answer, and everything that happened in between — tools, results, thinking. <strong>No agent name, no model name, no tokens.</strong> This is the only export format, and <code>import</code> reads the same file back.</p>
+  <p>Writes one <code>qa.jsonl</code> of every question, the full answer, and everything that happened in between — tools, results, thinking. <strong>No agent name, no model name, no tokens.</strong> <code>import</code> reads the same file back. <code>--format chat</code> writes <code>train.jsonl</code> instead: one question and answer per line, for fine-tuning.</p>
 <pre><code>crossmem export .                    # this folder → .crossmem/qa.jsonl
 crossmem export --out ~/conversations # whole machine
-crossmem export --provider claude --json</code></pre>
-  <p>Each line:</p>
+crossmem export --provider claude --json
+crossmem export --format chat --out ~/conversations --since 2026-06-01 --exclude '^Reply with exactly' --min-chars 20</code></pre>
+  <table>
+    <tr><th>Flag</th><th>What it does</th></tr>
+    <tr><td><code>--format qa|chat</code></td><td><code>qa</code> (default) writes <code>qa.jsonl</code>; <code>chat</code> writes <code>train.jsonl</code> and skips pairs with no question or no answer</td></tr>
+    <tr><td><code>--since</code>, <code>--until</code></td><td>keep pairs in this date range, <code>YYYY-MM-DD</code>, both days included, in UTC</td></tr>
+    <tr><td><code>--exclude &lt;regex&gt;</code></td><td>drop pairs whose question or answer matches; repeatable</td></tr>
+    <tr><td><code>--min-chars &lt;number&gt;</code></td><td>drop pairs whose answer is shorter</td></tr>
+    <tr><td><code>--replace &lt;FROM=&gt;TO&gt;</code></td><td>rewrite text matching the case-insensitive regex <code>FROM</code>, before the filters; repeatable. <a href={base + "/export#replace"}>Rules and escaping</a></td></tr>
+    <tr><td><code>--replace-file &lt;file&gt;</code></td><td>read those rules from a file, one per line; <code>#</code> starts a comment line</td></tr>
+    <tr><td><code>--provider</code>, <code>--limit</code></td><td>read one tool, or only the most recent sessions</td></tr>
+    <tr><td><code>--out &lt;dir&gt;</code></td><td>destination <em>directory</em></td></tr>
+    <tr><td><code>--json</code></td><td>print the result as JSON</td></tr>
+  </table>
+  <p>With a filter or <code>--format chat</code>, the pairs kept and dropped by each filter are printed to stderr. So is the count for each replace rule. Each <code>qa.jsonl</code> line:</p>
 <pre><code>{snip0}</code></pre>
-  <p class="mut">Reach for it when you want a training corpus, a RAG corpus, or to carry conversations to another machine. <code>--out</code> is a destination <em>directory</em>.</p>
+  <p class="mut">Reach for it when you want a training corpus, a RAG corpus, or to carry conversations to another machine. <a href={base + "/export"}>Export guide →</a></p>
 </section>
 
 <section id="import">
@@ -119,7 +132,7 @@ crossmem export --provider claude --json</code></pre>
 <pre><code>crossmem import --in ~/conversations              # into dumpDir
 crossmem import . --in ~/conversations            # into ./.crossmem/qa.jsonl
 crossmem import . --in ~/conversations --merge --dry-run</code></pre>
-  <p><code>--merge</code> appends pairs not already in the destination; <code>--dry-run</code> reports counts without writing. Always dry-run first when the destination already holds a corpus.</p>
+  <p><code>--merge</code> appends pairs not already in the destination, comparing session, time and question; <code>--dry-run</code> reports counts without writing. Always dry-run first when the destination already holds a corpus.</p>
 </section>
 
 <section id="sync">

@@ -91,6 +91,45 @@ func TestE2ECLIListLoadExportClaudeCodexDevin(t *testing.T) {
 		}
 	}
 
+	var chatOut, chatErr bytes.Buffer
+	if err := Run([]string{"export", "--format", "chat", "--exclude", "^codex", "--exclude", "devin e2e answer", workspace, "--min-chars", "3", "--out", outDir}, &chatOut, &chatErr); err != nil {
+		t.Fatalf("export chat: %v\nstderr=%s", err, chatErr.String())
+	}
+	train, err := os.ReadFile(filepath.Join(outDir, "train.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"messages":[{"role":"user","content":"claude e2e question"},{"role":"assistant","content":"claude e2e answer"}]}` + "\n"
+	if string(train) != want {
+		t.Fatalf("train.jsonl = %s\nwant %s", train, want)
+	}
+	if !strings.Contains(chatErr.String(), "Kept 1 pairs. Dropped: 0 empty, 0 --since, 0 --until, 2 --exclude, 0 --min-chars") {
+		t.Fatalf("export chat stderr = %q", chatErr.String())
+	}
+	if expErr.Len() != 0 {
+		t.Fatalf("a plain export must stay quiet on stderr, got %q", expErr.String())
+	}
+
+	rules := filepath.Join(t.TempDir(), "rules.txt")
+	mustWriteCLI(t, rules, "# order matters\nfirst=>second\n")
+	var repOut, repErr bytes.Buffer
+	if err := Run([]string{"export", "--replace", "CLAUDE e2e=>first", "--replace-file", rules, "--replace", "second=>third", workspace, "--provider", "claude", "--out", outDir}, &repOut, &repErr); err != nil {
+		t.Fatalf("export replace: %v", err)
+	}
+	replaced, err := os.ReadFile(filepath.Join(outDir, "qa.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(replaced), "third question") || strings.Contains(string(replaced), "claude e2e") {
+		t.Fatalf("rules must run in command-line order: %s", replaced)
+	}
+	if want := "Replaced 4: CLAUDE e2e=>first\nReplaced 4: first=>second\nReplaced 4: second=>third\n"; repErr.String() != want {
+		t.Fatalf("stderr = %q, want %q", repErr.String(), want)
+	}
+	if err := Run([]string{"export", "--replace-file", rules + ".missing"}, &repOut, &repErr); err == nil {
+		t.Fatal("a missing replace file must be an error")
+	}
+
 	var grokOut, grokErr bytes.Buffer
 	if err := Run([]string{"list", workspace, "--provider", "grok", "--json"}, &grokOut, &grokErr); err != nil {
 		t.Fatalf("list grok: %v", err)
