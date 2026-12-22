@@ -58,7 +58,7 @@ const adrs = [
     <Card title="Export your data for training">
       <p>Filtered training pairs from every agent you use.</p>
       <pre><code>crossmem export . --format chat</code></pre>
-      <p class="mut">Disclaimer: an export can hold secrets, personal data and code that is not yours. Read it before you share it or train on it; what you do with it is your responsibility. <a href={base + '/export#disclaimer'}>Details</a></p>
+      <p class="mut">Disclaimer: export reads the sessions your agents saved. What you may do with them depends on each agent, so consult your agent's documentation and terms. An export can hold secrets, personal data and code that is not yours: read it before you share it or train on it. <a href={base + '/export#disclaimer'}>Details</a></p>
       <p><a href={base + '/export'}>Export →</a></p>
     </Card>
   </div>
