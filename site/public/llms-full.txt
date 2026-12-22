@@ -45,6 +45,15 @@ crossmem load --session <ref> --full
 crossmem update .
 Sessions match a folder by the working directory recorded inside the transcript; a git worktree also matches the repo's other worktrees. Your own live session is excluded unless --include-current. Detected from CLAUDE_CODE_SESSION_ID, DEVIN_SESSION_ID, CODEX_THREAD_ID; set CROSSMEM_CURRENT_SESSION (comma-separated) for others.
 
+## Export conversations (training data, RAG corpus)
+Page: https://muthuishere.github.io/crossmemcli/export
+crossmem export .                       this folder's sessions to .crossmem/qa.jsonl
+crossmem export --out ~/conversations   every session on the machine to ~/conversations/qa.jsonl
+One line per question: sessionId, folder (omitted if unknown), q, a (all assistant text; empty if there was no reply), time (UTC), messages (role user, assistant, thinking or tool; tool entries also have name). No fields for agent name, model name or token counts. Re-running replaces the file.
+Conversation text is not redacted: keys pasted into a prompt or printed by a tool are in the file. Review it before sharing, uploading or committing.
+Chat-format training pairs: jq -c 'select(.q != "" and .a != "") | {messages: [{role: "user", content: .q}, {role: "assistant", content: .a}]}' qa.jsonl > train.jsonl
+Another machine: crossmem import --in ~/conversations --merge. This writes a qa.jsonl there; it does not restore sessions into any agent tool.
+
 ## Configuration
 File: ~/.config/crossmemcli/config.json (or $CROSSMEM_CONFIG). crossmem config --init writes a starter.
 { "defaults": { "mode": "full", "limit": 10 }, "stores": { "devin:sqlite-sessions": "D:/agents/devin/cli/sessions.db" }, "extraStores": { "opencode": "~/other/opencode/opencode*.db" }, "dumpDir": "~/.assets/convdump", "sync": { "remote": "host:path" } }

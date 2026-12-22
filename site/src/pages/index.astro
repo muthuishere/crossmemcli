@@ -22,6 +22,9 @@ $ crossmem load --session agy:<id> --full
 # guardrails: AGENTS.md, CLAUDE.md   authoritative
 # session:    the transcript          context only`;
 
+const dataset = `crossmem export .                       # this folder → .crossmem/qa.jsonl
+crossmem export --out ~/conversations   # the whole machine`;
+
 const escapes = `crossmem install --skills --agents      # force it
 crossmem uninstall --skills --agents    # remove it, and stop it coming back
 CROSSMEM_NO_SKILL_INSTALL=1 crossmem …  # skip it for this run`;
@@ -50,6 +53,7 @@ const adrs = [
     <a class="btn primary" href={base + '/install'}>Install</a>
     <a class="btn" href={base + '/quickstart'}>Quickstart</a>
     <a class="btn" href={base + '/skill'}>The agent skill</a>
+    <a class="btn" href={base + '/export'}>Export →</a>
     <a class="btn" href="https://github.com/muthuishere/crossmemcli">Source</a>
   </div>
   <Term title="~/code/myrepo">{demo}</Term>
@@ -87,6 +91,13 @@ const adrs = [
     </Card>
   </div>
   <div class="note"><p>The split is deliberate: summarization policy belongs to the consuming agent, not to a CLI — different agents and tasks need different amounts of history. The CLI stays the honest source; the skill brings the judgment.</p></div>
+</section>
+
+<section id="dataset">
+  <h2>Your history is a dataset</h2>
+  <p>Gather your agent conversations, from every tool above, into one JSONL file: each question, its full answer and the steps in between. Use it to fine-tune your own model or build a RAG corpus. The file stays on your machine.</p>
+  <pre><code>{dataset}</code></pre>
+  <p><a href={base + '/export'}>What is in the file, and how to train on it →</a></p>
 </section>
 
 <section id="install">
@@ -151,6 +162,7 @@ const adrs = [
   <div class="grid">
     <Card title="Install"><p>Homebrew, npm, release archives and <code>go install</code>, per platform.</p><p><a href={base + '/install'}>Install →</a></p></Card>
     <Card title="Quickstart"><p>Scan, list, load, persist, export, with real commands.</p><p><a href={base + '/quickstart'}>Quickstart →</a></p></Card>
+    <Card title="Export"><p>Your conversations as one JSONL file, for training or RAG.</p><p><a href={base + '/export'}>Export →</a></p></Card>
     <Card title="CLI reference"><p>Every command and flag.</p><p><a href={base + '/cli'}>CLI →</a></p></Card>
     <Card title="Tools &amp; stores"><p>What is read, where, and how to override it.</p><p><a href={base + '/stores'}>Stores →</a></p></Card>
     <Card title="How it works"><p>Architecture, storage and privacy.</p><p><a href={base + '/architecture'}>Architecture →</a></p></Card>
