@@ -61,7 +61,7 @@ const diagram = ` your agent tools                crossmem (one local binary)   
     <thead><tr><th>Command</th><th>Writes</th></tr></thead>
     <tbody>
       <tr><td><code>update [folder]</code></td><td><code>&lt;folder&gt;/.crossmem/context.md</code>, <code>guardrails.md</code>, <code>sessions.json</code>, <code>sources.json</code>. No timestamps; unchanged files are not rewritten.</td></tr>
-      <tr><td><code>export</code></td><td><code>qa.jsonl</code>: <code>&lt;folder&gt;/.crossmem/</code> when you give a folder, else <code>--out</code>, else the configured <code>dumpDir</code> (default <code>~/.assets/convdump</code>). No agent name, model name or tokens.</td></tr>
+      <tr><td><code>export</code></td><td><code>qa.jsonl</code>, or <code>train.jsonl</code> with <code>--format chat</code>: <code>&lt;folder&gt;/.crossmem/</code> when you give a folder, else <code>--out</code>, else the configured <code>dumpDir</code> (default <code>~/.assets/convdump</code>). No agent name, model name or tokens.</td></tr>
       <tr><td><code>import</code></td><td><code>qa.jsonl</code> into <code>&lt;folder&gt;/.crossmem/</code> or the dump directory; <code>--merge</code> and <code>--dry-run</code> available.</td></tr>
       <tr><td><code>config --init</code></td><td>A starter <code>~/.config/crossmemcli/config.json</code> if none exists.</td></tr>
       <tr><td>skill install</td><td><code>~/.claude/skills/crossmem-loader</code> and <code>~/.agents/skills/crossmem-loader</code> (the automatic install does both; the manual <code>crossmem install --skills</code> adds <code>~/.agents</code> only when <code>codex</code> is on <code>PATH</code> or <code>--agents</code> is given).</td></tr>

@@ -91,6 +91,25 @@ func TestE2ECLIListLoadExportClaudeCodexDevin(t *testing.T) {
 		}
 	}
 
+	var chatOut, chatErr bytes.Buffer
+	if err := Run([]string{"export", "--format", "chat", "--exclude", "^codex", "--exclude", "devin e2e answer", workspace, "--min-chars", "3", "--out", outDir}, &chatOut, &chatErr); err != nil {
+		t.Fatalf("export chat: %v\nstderr=%s", err, chatErr.String())
+	}
+	train, err := os.ReadFile(filepath.Join(outDir, "train.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"messages":[{"role":"user","content":"claude e2e question"},{"role":"assistant","content":"claude e2e answer"}]}` + "\n"
+	if string(train) != want {
+		t.Fatalf("train.jsonl = %s\nwant %s", train, want)
+	}
+	if !strings.Contains(chatErr.String(), "Kept 1 pairs. Dropped: 0 empty, 0 --since, 0 --until, 2 --exclude, 0 --min-chars") {
+		t.Fatalf("export chat stderr = %q", chatErr.String())
+	}
+	if expErr.Len() != 0 {
+		t.Fatalf("a plain export must stay quiet on stderr, got %q", expErr.String())
+	}
+
 	var grokOut, grokErr bytes.Buffer
 	if err := Run([]string{"list", workspace, "--provider", "grok", "--json"}, &grokOut, &grokErr); err != nil {
 		t.Fatalf("list grok: %v", err)

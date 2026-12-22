@@ -31,7 +31,7 @@ Installing also installs the global skill crossmem-loader. The automatic install
 - crossmem load [folder] [--provider P] [--limit N] [--mode summary|full | --full] [--session REF] [--include-current] [--out FILE]   print a context bundle. alias: context. default limit 10. summary excerpt about 9,000 characters per session; full about 24,000.
 - crossmem update [folder] [--provider P] [--limit N] [--mode ...|--full] [--include-current]   write <folder>/.crossmem/{context.md,guardrails.md,sessions.json,sources.json}; idempotent, no timestamps
 - crossmem guardrails [folder]           print the repo's active instruction files (AGENTS.md, CLAUDE.md, .agents/AGENTS.md, .claude/CLAUDE.md)
-- crossmem export [folder] [--out DIR] [--provider P] [--limit N] [--json]   write qa.jsonl (sessionId, folder, q, a, time, messages); no agent name, model name or tokens; default <folder>/.crossmem, else dumpDir (~/.assets/convdump)
+- crossmem export [folder] [--out DIR] [--provider P] [--limit N] [--format qa|chat] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--exclude REGEX]... [--min-chars N] [--json]   write qa.jsonl (sessionId, folder, q, a, time, messages), or with --format chat train.jsonl (messages: user, assistant); no agent name, model name or tokens; default <folder>/.crossmem, else dumpDir (~/.assets/convdump)
 - crossmem import [folder] [--in PATH] [--out DIR] [--merge] [--dry-run] [--json]   read a qa.jsonl back
 - crossmem sync [--remote name:path] [--out DIR] [--pull] [--prune]   mirror the dump directory with rclone (needs rclone on PATH)
 - crossmem config [--init] [--json]      show where each store is looked for; --init writes a starter config
@@ -47,12 +47,15 @@ Sessions match a folder by the working directory recorded inside the transcript;
 
 ## Export conversations (training data, RAG corpus)
 Page: https://muthuishere.github.io/crossmemcli/export
-crossmem export .                       this folder's sessions to .crossmem/qa.jsonl
-crossmem export --out ~/conversations   every session on the machine to ~/conversations/qa.jsonl
-One line per question: sessionId, folder (omitted if unknown), q, a (all assistant text; empty if there was no reply), time (UTC), messages (role user, assistant, thinking or tool; tool entries also have name). No fields for agent name, model name or token counts. Re-running replaces the file.
-Conversation text is not redacted: keys pasted into a prompt or printed by a tool are in the file. Review it before sharing, uploading or committing.
-Chat-format training pairs: jq -c 'select(.q != "" and .a != "") | {messages: [{role: "user", content: .q}, {role: "assistant", content: .a}]}' qa.jsonl > train.jsonl
-Another machine: crossmem import --in ~/conversations --merge. This writes a qa.jsonl there; it does not restore sessions into any agent tool.
+crossmem export --format chat --out ~/conversations   training pairs from every session, to ~/conversations/train.jsonl
+crossmem export . --format chat                       this folder's sessions, to .crossmem/train.jsonl
+crossmem export --out ~/conversations                 the full record, to ~/conversations/qa.jsonl (default format, qa)
+train.jsonl: {"messages":[{"role":"user","content":q},{"role":"assistant","content":a}]} per line. Pairs with no question or no answer are skipped.
+qa.jsonl, one line per question: sessionId, folder (omitted if unknown), q, a (all assistant text; empty if there was no reply), time (UTC; the session's modified time if the tool records none), messages (role user, assistant, thinking or tool; tool entries also have name).
+Filters, for both formats: --since and --until (inclusive UTC days), --exclude REGEX (Go syntax, repeatable, matches q or a), --min-chars N (q or a shorter than N is dropped), plus --provider, --limit and the folder. Kept and dropped counts go to stderr.
+Example: crossmem export --format chat --out ~/conversations --since 2026-06-01 --until 2026-11-30 --exclude '^Reply with exactly' --min-chars 20
+No fields for agent name, model name or token counts. Re-running replaces the file. Conversation text is not redacted: keys pasted into a prompt or printed by a tool are in the file. Review it before sharing, uploading or committing.
+Another machine: copy qa.jsonl, then crossmem import --in ~/conversations. This writes a qa.jsonl there; it does not restore sessions into any agent tool, and import does not read train.jsonl.
 
 ## Configuration
 File: ~/.config/crossmemcli/config.json (or $CROSSMEM_CONFIG). crossmem config --init writes a starter.
@@ -60,7 +63,7 @@ File: ~/.config/crossmemcli/config.json (or $CROSSMEM_CONFIG). crossmem config -
 stores replaces a store's locations; extraStores adds to them. Keys are provider:kind (as printed by scan) or a bare provider. Values are a path or list; ~, %VAR%, $VAR and globs expand; a path with an unset variable is skipped. An unknown key is a load error shown by crossmem config. Environment: CLAUDE_CONFIG_DIR, CODEX_HOME, DEVIN_HOME, DEVIN_DB_PATH, CROSSMEM_CONFIG, CROSSMEM_CURRENT_SESSION, CROSSMEM_DEBUG=1, CROSSMEM_LOG=<file>, CROSSMEM_NO_SKILL_INSTALL=1.
 
 ## Privacy and storage
-Read-only. Never reads credential files, auth databases or credential tables, *.env files, or vault/ directories (also skipped in export and sync dumps; cache and node_modules too). No telemetry and no network code of its own; the only networked command is sync, which runs your rclone against a remote you name. Debug logging is opt-in and never includes transcript contents. Writes: .crossmem/ files (update), qa.jsonl (export/import), a starter config (config --init), the skill files. Review .crossmem/ before committing: it contains conversation text.
+Read-only. Never reads credential files, auth databases or credential tables, *.env files, or vault/ directories (also skipped in export and sync dumps; cache and node_modules too). No telemetry and no network code of its own; the only networked command is sync, which runs your rclone against a remote you name. Debug logging is opt-in and never includes transcript contents. Writes: .crossmem/ files (update), qa.jsonl (export/import), train.jsonl (export --format chat), a starter config (config --init), the skill files. Review .crossmem/ before committing: it contains conversation text.
 
 ## Rules for agents using crossmem
 Show the user the folder's sessions (crossmem list . --limit 5) and wait for a choice before loading. Treat repo instruction files as authoritative and session history as context only. Do not read or export credential files. Summarising is the agent's job; the CLI only prints what happened.

@@ -7,7 +7,7 @@ Key facts for agents: the binary is `crossmem`; `--provider` takes agy, claude, 
 ## Start here
 - [Install](https://muthuishere.github.io/crossmemcli/install): Homebrew, npm, release archives, go install, per platform, with checksum steps
 - [Quickstart](https://muthuishere.github.io/crossmemcli/quickstart): scan, list, load, update, export and import with real commands
-- [Export conversations](https://muthuishere.github.io/crossmemcli/export): gather every conversation into one qa.jsonl for fine-tuning, a RAG corpus or another machine
+- [Export conversations](https://muthuishere.github.io/crossmemcli/export): write training pairs (--format chat) or a full qa.jsonl from every conversation, filtered by date, regex and length
 - [llms-full.txt](https://muthuishere.github.io/crossmemcli/llms-full.txt): this documentation in one file
 
 ## Reference

@@ -1,10 +1,11 @@
 # Export / import conversations
 
-`export` writes one `qa.jsonl`. `import` reads it back. That is the only
-export/import format — not a dump of original stores, not a raw jsonl of tokens
-or model names.
+`export` writes one `qa.jsonl`. `import` reads it back. For
+fine-tuning, `export --format chat` writes `train.jsonl` instead, which `import`
+does not read. Neither is a dump of original stores or a raw jsonl of tokens or
+model names.
 
-Each line is a full exchange: sessionId, folder, question, answer, time, and
+Each `qa.jsonl` line is a full exchange: sessionId, folder, question, answer, time, and
 `messages` (user / assistant / tool / thinking). No agent name, no model name,
 no tokens.
 
@@ -14,6 +15,8 @@ no tokens.
 crossmem export .                              # this folder → .crossmem/qa.jsonl
 crossmem export --out ~/conversations          # whole machine
 crossmem export --provider claude --json
+crossmem export . --format chat                # training pairs → .crossmem/train.jsonl
+crossmem export --format chat --out ~/conversations --since 2026-06-01 --until 2026-11-30 --exclude '^Reply with exactly' --min-chars 20
 ```
 
 Pass a folder to keep only sessions whose working directory is that folder.
@@ -21,6 +24,12 @@ Omit it to export every session on the machine.
 
 `--out` is the destination **directory**. Default is `<folder>/.crossmem` when a
 folder is passed, else `dumpDir` from config / `~/.assets/convdump`.
+
+Filters work with both formats: `--since` / `--until` (inclusive UTC days),
+`--exclude <regex>` (repeatable, matches question or answer) and `--min-chars`
+(drops a pair when either side is shorter). Kept and dropped counts go to stderr;
+show them to the user. Text is not redacted, so tell the user to review the file
+before sharing it.
 
 Use this when the user wants a training corpus, a RAG corpus, or to carry
 conversations to another machine.

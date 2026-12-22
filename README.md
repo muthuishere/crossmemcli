@@ -2,11 +2,14 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/muthuishere/crossmemcli.svg)](https://pkg.go.dev/github.com/muthuishere/crossmemcli)
 
-Portable context memory across local agent tools. Hit a limit in one tool, resume in another.
+crossmem does two things:
 
-`crossmem` reads the session stores Claude Code, Codex, Devin, Copilot (VS Code and CLI), Antigravity (agy) and OpenCode already keep on your disk, and hands the next agent a clean brief. Local reads only, no telemetry.
+1. **Refer to past context.** Carry a session to the next agent and resume: `crossmem load . --limit 1`
+2. **Export your data for training.** Filtered training pairs from every agent you use: `crossmem export . --format chat`
 
-**Docs: [muthuishere.github.io/crossmemcli](https://muthuishere.github.io/crossmemcli/)** — [install](https://muthuishere.github.io/crossmemcli/install) · [quickstart](https://muthuishere.github.io/crossmemcli/quickstart) · [CLI reference](https://muthuishere.github.io/crossmemcli/cli) · [tools & stores](https://muthuishere.github.io/crossmemcli/stores) · [the agent skill](https://muthuishere.github.io/crossmemcli/skill) · [how it works](https://muthuishere.github.io/crossmemcli/architecture) · [troubleshooting](https://muthuishere.github.io/crossmemcli/troubleshooting) · for agents: [llms.txt](https://muthuishere.github.io/crossmemcli/llms.txt)
+`crossmem` reads the session stores Claude Code, Codex, Devin, Copilot (VS Code and CLI), Antigravity (agy) and OpenCode already keep on your disk. Local reads only, no telemetry.
+
+**Docs: [muthuishere.github.io/crossmemcli](https://muthuishere.github.io/crossmemcli/)** — [install](https://muthuishere.github.io/crossmemcli/install) · [quickstart](https://muthuishere.github.io/crossmemcli/quickstart) · [export](https://muthuishere.github.io/crossmemcli/export) · [CLI reference](https://muthuishere.github.io/crossmemcli/cli) · [tools & stores](https://muthuishere.github.io/crossmemcli/stores) · [the agent skill](https://muthuishere.github.io/crossmemcli/skill) · [how it works](https://muthuishere.github.io/crossmemcli/architecture) · [troubleshooting](https://muthuishere.github.io/crossmemcli/troubleshooting) · for agents: [llms.txt](https://muthuishere.github.io/crossmemcli/llms.txt)
 
 ## Install
 
@@ -34,7 +37,13 @@ crossmem help <command>
 
 Repo instruction files (`AGENTS.md`, `CLAUDE.md`, `.agents/AGENTS.md`, `.claude/CLAUDE.md`) are **authoritative**; transcripts are **context only**. Credential files, auth DBs, `*.env` and `vault/` are never read — including in `sync` dumps.
 
-`export` writes one `qa.jsonl` of every question, answer and the tools in between, with no agent name, no model name and no tokens; `import` reads it back.
+`export` writes one `qa.jsonl` of every question, answer and the tools in between, with no agent name, no model name and no tokens; `import` reads it back. For fine-tuning, `--format chat` writes `train.jsonl`, one question and answer per line. Filters work with both formats:
+
+```sh
+crossmem export --format chat --out ~/conversations --since 2026-06-01 --exclude '^Reply with exactly' --min-chars 20
+```
+
+Conversations are not redacted, so review the file before you share it.
 
 ## As a Go library
 

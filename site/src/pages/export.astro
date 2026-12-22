@@ -4,6 +4,16 @@ import Term from '../components/Term.astro';
 import Card from '../components/Card.astro';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
+const pair = `{"messages":[{"role":"user","content":"add retries to the upload client"},{"role":"assistant","content":"Done: uploads now retry three times."}]}`;
+
+const filtered = `crossmem export --format chat --out ~/conversations \\
+  --since 2026-06-01 --until 2026-11-30 \\
+  --exclude '^Reply with exactly' --exclude 'internal-client' \\
+  --min-chars 20`;
+
+const kept = `Kept 812 pairs. Dropped: 204 empty, 96 --since, 41 --until, 37 --exclude, 58 --min-chars
+Exported 130 sessions, 812 Q&A pairs to /home/me/conversations/train.jsonl`;
+
 const line = `{"sessionId": "7c1e…",
  "folder": "/home/me/code/myrepo",
  "q": "add retries to the upload client",
@@ -12,7 +22,7 @@ const line = `{"sessionId": "7c1e…",
  "messages": [
    {"role": "user", "content": "add retries to the upload client"},
    {"role": "assistant", "content": "Checking the client first."},
-   {"role": "tool", "name": "exec_command", "content": "cat upload.go"},
+   {"role": "tool", "name": "exec_command", "content": "{\\"cmd\\": \\"cat upload.go\\"}"},
    {"role": "tool", "name": "result", "content": "package upload …"},
    {"role": "assistant", "content": "Done: uploads now retry three times."}]}`;
 
@@ -21,33 +31,68 @@ const jq = `jq -c 'select(.q != "" and .a != "")
                 {role: "assistant", content: .a}]}' \\
   ~/conversations/qa.jsonl > train.jsonl`;
 
-const pair = `{"messages":[{"role":"user","content":"add retries to the upload client"},{"role":"assistant","content":"Checking the client first.\\n\\nDone: …"}]}`;
-
-const move = `crossmem import --in ~/conversations --merge --dry-run   # preview the counts
-crossmem import --in ~/conversations --merge             # append pairs not already there`;
+const move = `crossmem import --in ~/conversations --dry-run   # preview the count
+crossmem import --in ~/conversations             # write it`;
 ---
 <Base
   page="export"
   title="crossmem export: turn your agent conversations into training data"
-  description="Gather your conversations from Claude Code, Codex, Copilot, Devin, Antigravity and OpenCode into one local JSONL file, for fine-tuning, a RAG corpus or another machine.">
+  description="Write training pairs from your Claude Code, Codex, Copilot, Devin, Antigravity and OpenCode conversations with one local command. Filter by date, text and length.">
 
 <section>
   <h1 class="page">Export your conversations: train on your own work</h1>
-  <p class="lede">Your questions and your agents' answers are already on your disk, split across several tools. One command gathers them into one JSONL file you can fine-tune on, search or move.</p>
+  <p class="lede">Your questions and your agents' answers are already on your disk, split across several tools. One command writes them as training pairs.</p>
 </section>
 
 <section id="run">
   <h2>One command</h2>
-  <p>For this folder's sessions, written to <code>.crossmem/qa.jsonl</code>:</p>
-  <Term title="~/code/myrepo">{'crossmem export .'}</Term>
-  <p>For every session on this machine, written to <code>~/conversations/qa.jsonl</code>:</p>
-  <Term title="~">{'crossmem export --out ~/conversations'}</Term>
-  <p class="mut">Running it again replaces the file. Add <code>--provider codex</code> for one tool, or <code>--limit 20</code> for fewer sessions. <a href={base + '/cli#export'}>All options</a>.</p>
+  <p>For every session on this machine:</p>
+  <Term title="~">{'crossmem export --format chat --out ~/conversations'}</Term>
+  <p>This writes <code>~/conversations/train.jsonl</code>, with one question and its answer per line:</p>
+  <pre><code>{pair}</code></pre>
+  <p>For one folder's sessions, written to <code>.crossmem/train.jsonl</code>:</p>
+  <Term title="~/code/myrepo">{'crossmem export . --format chat'}</Term>
+  <p class="mut">Questions that never got an answer are skipped. Running it again replaces the file.</p>
+</section>
+
+<section id="filter">
+  <h2>Choose what goes in</h2>
+  <Term title="~">{filtered}</Term>
+  <table>
+    <thead><tr><th>Flag</th><th>Effect</th></tr></thead>
+    <tbody>
+      <tr><td><code>--since</code>, <code>--until</code></td><td>keep a date range; both days are included, in UTC</td></tr>
+      <tr><td><code>--exclude</code></td><td>drop a pair when the question or answer matches this <a href="https://pkg.go.dev/regexp/syntax">regular expression</a>; repeat it for more, and start with <code>(?i)</code> to ignore case</td></tr>
+      <tr><td><code>--min-chars</code></td><td>drop a pair when the question or the answer is shorter than this</td></tr>
+      <tr><td><code>--provider</code></td><td>read one tool only, such as <code>codex</code></td></tr>
+      <tr><td><code>--limit</code></td><td>read only the most recent sessions</td></tr>
+    </tbody>
+  </table>
+  <p>It then tells you what each filter dropped (made-up numbers):</p>
+  <pre><code>{kept}</code></pre>
+  <p class="mut">Some tools record no time per question. Those pairs use the session's last-modified time.</p>
+</section>
+
+<section id="review">
+  <h2>Review it before you share it</h2>
+  <div class="note"><p><strong>Read the file before you upload, share or commit it.</strong> crossmem never opens credential files, <code>*.env</code> files or <code>vault/</code> folders. But it does not redact conversations: a key you pasted into a prompt, or a secret your agent repeated, is in the export as text.</p></div>
+  <p>The export stays on your machine; crossmem uploads nothing. It adds no agent name, model name or token counts. Some providers limit training on their models' output, so check the terms of the tools you used.</p>
+</section>
+
+<section id="uses">
+  <h2>Three things to do with it</h2>
+  <div class="grid">
+    <Card title="Fine-tune a model"><p>Use <code>train.jsonl</code> from <code>--format chat</code>.</p></Card>
+    <Card title="Build a RAG corpus"><p>Use <a href="#format"><code>qa.jsonl</code></a>, the default format. Index <code>q</code> and <code>a</code>, and filter on <code>folder</code> and <code>time</code>.</p></Card>
+    <Card title="Move to another machine"><p>Copy <code>qa.jsonl</code> across and <a href="#move">import it there</a>.</p></Card>
+  </div>
 </section>
 
 <section id="format">
-  <h2>What one line holds</h2>
-  <p>Each line is one question and everything that followed until the next one. This made-up example is wrapped for reading; in the file it is a single line.</p>
+  <h2>The full record: qa.jsonl</h2>
+  <p>Without <code>--format chat</code>, export writes <code>qa.jsonl</code>, which also keeps the steps between question and answer. The same filters work.</p>
+  <Term title="~">{'crossmem export --out ~/conversations'}</Term>
+  <p>This made-up example is wrapped for reading; in the file it is a single line.</p>
   <pre><code>{line}</code></pre>
   <table>
     <thead><tr><th>Field</th><th>Holds</th></tr></thead>
@@ -55,43 +100,22 @@ crossmem import --in ~/conversations --merge             # append pairs not alre
       <tr><td><code>sessionId</code></td><td>the session the question came from</td></tr>
       <tr><td><code>folder</code></td><td>the folder you were working in, when the tool recorded it</td></tr>
       <tr><td><code>q</code></td><td>what you asked</td></tr>
-      <tr><td><code>a</code></td><td>the agent's full written answer; empty if it never replied</td></tr>
-      <tr><td><code>time</code></td><td>when you asked, in UTC; the session's last-modified time if the tool kept no timestamp</td></tr>
+      <tr><td><code>a</code></td><td>everything the agent wrote in reply; empty if it never replied</td></tr>
+      <tr><td><code>time</code></td><td>when you asked, in UTC</td></tr>
       <tr><td><code>messages</code></td><td>the steps in order: <code>user</code>, <code>assistant</code>, <code>thinking</code> and <code>tool</code>, as far as the tool recorded them</td></tr>
     </tbody>
   </table>
-  <p>There are no fields for the agent's name, the model's name or token counts.</p>
-</section>
-
-<section id="review">
-  <h2>Review it before you share it</h2>
-  <div class="note"><p><strong>Read the file before you upload, share or commit it.</strong> crossmem never opens credential files, <code>*.env</code> files or <code>vault/</code> folders. But it does not redact conversations: a key you pasted into a prompt, or a secret file your agent printed, is in the export as text. So are your folder paths.</p></div>
-  <p>The export itself stays on your machine. crossmem uploads nothing.</p>
-</section>
-
-<section id="uses">
-  <h2>Three things to do with it</h2>
-  <div class="grid">
-    <Card title="Fine-tune a model"><p>Turn the questions and answers into chat-format training pairs, <a href="#train">as shown below</a>.</p></Card>
-    <Card title="Build a RAG corpus"><p>Index <code>q</code> and <code>a</code>, and keep <code>folder</code> and <code>time</code> as filters, to search what you have already solved.</p></Card>
-    <Card title="Move to another machine"><p>Copy the file across and <a href="#move">import it there</a>.</p></Card>
-  </div>
-</section>
-
-<section id="train">
-  <h2>Make training pairs</h2>
-  <p>This <code>jq</code> command keeps every question that got an answer and writes one chat example per line:</p>
+  <h3>How the chat format is made</h3>
+  <p><code>--format chat</code> takes <code>q</code> and <code>a</code> from each record. This <code>jq</code> command does the same to an existing <code>qa.jsonl</code>, and is a starting point if you need another shape:</p>
   <pre><code>{jq}</code></pre>
-  <p>Each line of <code>train.jsonl</code> then looks like this:</p>
-  <pre><code>{pair}</code></pre>
-  <p class="mut">Each pair stands alone, so a follow-up such as “now make it configurable” loses its context. Drop those, or group lines by <code>sessionId</code> to build longer conversations. Some providers limit training on their models' output, so check the terms of the tools you used.</p>
+  <p class="mut">Each pair stands alone, so a follow-up such as “now make it configurable” loses its context. To build longer conversations, group <code>qa.jsonl</code> lines by <code>sessionId</code>.</p>
 </section>
 
 <section id="move">
   <h2>Move it to another machine</h2>
-  <p>Copy <code>~/conversations</code> across, then run there:</p>
+  <p>Copy <code>~/conversations/qa.jsonl</code> across, then run there:</p>
   <pre><code>{move}</code></pre>
-  <p class="mut">This adds to that machine's <code>qa.jsonl</code>, in <code>~/.assets/convdump</code> by default. It does not put sessions back into Claude Code, Codex or any other tool. <a href={base + '/cli#import'}>Import options</a>.</p>
+  <p class="mut">This writes <code>~/.assets/convdump/qa.jsonl</code> by default, replacing one that is already there. It does not put sessions back into Claude Code, Codex or any other tool, and it does not read <code>train.jsonl</code>. <a href={base + '/cli#import'}>Import options</a>.</p>
 </section>
 
 </Base>

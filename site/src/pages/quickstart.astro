@@ -86,9 +86,10 @@ crossmem load . --out .crossmem/context.md    # to a file</code></pre>
   <h2>7. Export and import conversations</h2>
   <pre><code>crossmem export .                              # this folder's sessions to .crossmem/qa.jsonl
 crossmem export --out ~/conversations          # every session on the machine
+crossmem export . --format chat                # training pairs to .crossmem/train.jsonl
 crossmem import . --in ~/conversations --merge --dry-run   # preview before writing
 crossmem import . --in ~/conversations --merge             # append pairs not already there</code></pre>
-  <p>Each <code>qa.jsonl</code> line has <code>sessionId</code>, <code>folder</code>, <code>q</code>, <code>a</code>, <code>time</code> and <code>messages</code>. It carries no agent name, no model name and no tokens. To mirror raw stores between machines there is <code>crossmem sync</code> (needs <code>rclone</code>).</p>
+  <p>Each <code>qa.jsonl</code> line has <code>sessionId</code>, <code>folder</code>, <code>q</code>, <code>a</code>, <code>time</code> and <code>messages</code>. It carries no agent name, no model name and no tokens. You can filter either format by date, text and length: see <a href={base + '/export'}>Export</a>. To mirror raw stores between machines there is <code>crossmem sync</code> (needs <code>rclone</code>).</p>
 </section>
 
 <section id="next">

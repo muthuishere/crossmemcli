@@ -134,5 +134,6 @@ for; `load` and `update` already embed it in their bundles.
 ## Safety
 
 Never read credential files, `*.env`, auth databases, or `vault/` directories.
-`export` / `import` write a nameless `qa.jsonl` (no agent, no model, no tokens).
+`export` / `import` write a nameless `qa.jsonl` (no agent, no model, no tokens);
+`export --format chat` writes training pairs to `train.jsonl`.
 Never paste a secret value into loaded context, and never echo one into a brief.

@@ -22,8 +22,8 @@ $ crossmem load --session agy:<id> --full
 # guardrails: AGENTS.md, CLAUDE.md   authoritative
 # session:    the transcript          context only`;
 
-const dataset = `crossmem export .                       # this folder → .crossmem/qa.jsonl
-crossmem export --out ~/conversations   # the whole machine`;
+const dataset = `crossmem export . --format chat                       # this folder → .crossmem/train.jsonl
+crossmem export --format chat --out ~/conversations   # the whole machine`;
 
 const escapes = `crossmem install --skills --agents      # force it
 crossmem uninstall --skills --agents    # remove it, and stop it coming back
@@ -43,12 +43,24 @@ const adrs = [
 ---
 <Base
   page="index"
-  title="crossmem: resume your work in any agent tool"
-  description="Local CLI that carries your session context across Claude Code, Codex, Devin, Copilot, Antigravity and OpenCode. Resume after a limit. No cloud, no telemetry.">
+  title="crossmem: resume in any agent tool, export your data for training"
+  description="Local CLI that carries your session context across Claude Code, Codex, Devin, Copilot, Antigravity and OpenCode. Resume after a limit, or export filtered training pairs. No cloud, no telemetry.">
 
 <section class="hero">
   <h1>Stop re-explaining your work to the next agent.</h1>
-  <p class="lede">You hit a usage limit in Codex, reopen the folder in Claude Code, and spend twenty minutes rebuilding context you already paid for. <strong>crossmem</strong> reads the session stores those tools already keep on your disk and hands the next one a clean brief. Installing it installs the agent skill too — so your agent does this without being asked.</p>
+  <p class="lede">crossmem does two things with the sessions your agent tools already keep on your disk.</p>
+  <div class="two">
+    <Card title="Refer to past context">
+      <p>Carry a session to the next agent and resume.</p>
+      <pre><code>crossmem load . --limit 1</code></pre>
+      <p><a href={base + '/quickstart'}>Quickstart →</a></p>
+    </Card>
+    <Card title="Export your data for training">
+      <p>Filtered training pairs from every agent you use.</p>
+      <pre><code>crossmem export . --format chat</code></pre>
+      <p><a href={base + '/export'}>Export →</a></p>
+    </Card>
+  </div>
   <div class="cta">
     <a class="btn primary" href={base + '/install'}>Install</a>
     <a class="btn" href={base + '/quickstart'}>Quickstart</a>
@@ -56,6 +68,7 @@ const adrs = [
     <a class="btn" href={base + '/export'}>Export →</a>
     <a class="btn" href="https://github.com/muthuishere/crossmemcli">Source</a>
   </div>
+  <p>You hit a usage limit in Codex, reopen the folder in Claude Code, and spend twenty minutes rebuilding context you already paid for. crossmem hands the next agent a clean brief instead. Installing it installs the agent skill too, so your agent does this without being asked.</p>
   <Term title="~/code/myrepo">{demo}</Term>
   <div>{tools.map((t) => <span class="tag">{t}</span>)}</div>
 </section>
@@ -95,9 +108,9 @@ const adrs = [
 
 <section id="dataset">
   <h2>Your history is a dataset</h2>
-  <p>Gather your agent conversations, from every tool above, into one JSONL file: each question, its full answer and the steps in between. Use it to fine-tune your own model or build a RAG corpus. The file stays on your machine.</p>
+  <p>Gather your agent conversations, from every tool above, into one file of training pairs: each question and its answer. Filter by date, text or length. The file stays on your machine.</p>
   <pre><code>{dataset}</code></pre>
-  <p><a href={base + '/export'}>What is in the file, and how to train on it →</a></p>
+  <p><a href={base + '/export'}>Filters, file formats and the RAG corpus →</a></p>
 </section>
 
 <section id="install">
@@ -162,7 +175,7 @@ const adrs = [
   <div class="grid">
     <Card title="Install"><p>Homebrew, npm, release archives and <code>go install</code>, per platform.</p><p><a href={base + '/install'}>Install →</a></p></Card>
     <Card title="Quickstart"><p>Scan, list, load, persist, export, with real commands.</p><p><a href={base + '/quickstart'}>Quickstart →</a></p></Card>
-    <Card title="Export"><p>Your conversations as one JSONL file, for training or RAG.</p><p><a href={base + '/export'}>Export →</a></p></Card>
+    <Card title="Export"><p>Your conversations as training pairs or a RAG corpus.</p><p><a href={base + '/export'}>Export →</a></p></Card>
     <Card title="CLI reference"><p>Every command and flag.</p><p><a href={base + '/cli'}>CLI →</a></p></Card>
     <Card title="Tools &amp; stores"><p>What is read, where, and how to override it.</p><p><a href={base + '/stores'}>Stores →</a></p></Card>
     <Card title="How it works"><p>Architecture, storage and privacy.</p><p><a href={base + '/architecture'}>Architecture →</a></p></Card>
