@@ -4,7 +4,7 @@ import Term from '../components/Term.astro';
 import Card from '../components/Card.astro';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
-const pair = `{"messages":[{"role":"user","content":"add retries to the upload client"},{"role":"assistant","content":"Done: uploads now retry three times."}]}`;
+const pair = `{"messages":[{"role":"user","content":"add retries to the upload client"},{"role":"assistant","content":"Checking the client first.\n\nDone: uploads now retry three times."}]}`;
 
 const filtered = `crossmem export --format chat --out ~/conversations \\
   --since 2026-06-01 --until 2026-11-30 \\
@@ -52,6 +52,7 @@ crossmem import --in ~/conversations             # write it`;
   <pre><code>{pair}</code></pre>
   <p>For one folder's sessions, written to <code>.crossmem/train.jsonl</code>:</p>
   <Term title="~/code/myrepo">{'crossmem export . --format chat'}</Term>
+  <p>The answer is everything the agent wrote in that turn, joined by blank lines, not only its last message.</p>
   <p class="mut">Questions that never got an answer are skipped. Running it again replaces the file.</p>
 </section>
 
