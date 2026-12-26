@@ -155,6 +155,9 @@ func (c *Client) listJSONL(root string, provider string) ([]Session, error) {
 		if isWorkspaceStoragePath(path) && !isCopilotSessionPath(path) {
 			return nil
 		}
+		if provider == "karya" && !isKaryaSessionPath(path) {
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil {
 			return nil
@@ -259,6 +262,12 @@ func (c *Client) readJSONLMeta(path string, provider string) (title string, cwd 
 					title = value
 				} else if value, ok := obj["summary"].(string); ok && value != "" {
 					title = value
+				}
+			}
+		case "karya":
+			if data, ok := obj["data"].(map[string]any); ok {
+				if value, ok := data["project_root"].(string); ok && value != "" {
+					cwd = value
 				}
 			}
 		case "codex":
@@ -431,6 +440,8 @@ func (c *Client) inferWorkspace(path string, provider string) string {
 	switch provider {
 	case "claude":
 		return decodeClaudeDir(filepath.Base(filepath.Dir(path)))
+	case "karya":
+		return karyaWorkspace(path)
 	case "codex":
 		root := c.storePath("codex", "jsonl-sessions")
 		if root == "" {

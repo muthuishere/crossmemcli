@@ -85,6 +85,8 @@ var storeDefinitions = []storeDefinition{
 	{"devin", "sqlite-sessions", devinSessionDBCandidates, true, "Devin session database. One sessions.db holds every session, whether driven from the CLI or the desktop app's ACP connector. $DEVIN_DB_PATH / $DEVIN_HOME win when set; the Windows default is %APPDATA%\\devin\\cli."},
 	{"devin", "cli-logs", under(devinCLIRoots, "logs"), false, "Devin CLI logs. Session content primarily lives in sessions.db."},
 	{"agy", "sqlite-sessions", []string{"~/.gemini/antigravity-cli/conversation_summaries.db"}, true, "Antigravity CLI (agy) conversation index; each conversation is a protobuf-step SQLite file in the sibling conversations/ directory. Home-relative on every OS."},
+	{"karya", "jsonl-projects", []string{"$KARYA_HOME/projects", "~/.karya/projects"}, true, "Karya session JSONL files, one per session under a base64url-encoded project folder. Same path on every OS ($KARYA_HOME wins when set)."},
+	{"karya", "jsonl-sessions", []string{"$KARYA_HOME/sessions", "~/.karya/sessions"}, false, "Karya flat session JSONL files (older layout)."},
 	{"opencode", "sqlite-sessions", under(appDataRoots("opencode"), "opencode*.db"), true, "OpenCode SQLite session DB (also opencode-dev.db / opencode-local.db)."},
 }
 
@@ -290,6 +292,8 @@ func inferProvider(path string, fallback string) string {
 		return "claude"
 	case strings.Contains(slashed, "/.codex/"):
 		return "codex"
+	case strings.Contains(slashed, "/.karya/"):
+		return "karya"
 	case strings.Contains(slashed, "/workspaceStorage/"):
 		return "copilot"
 	default:

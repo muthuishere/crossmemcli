@@ -26,6 +26,7 @@ Options:
   -h, --help                              display help for command
 
 Commands:
+  init [options]                          scan for agent profiles (claude, codex, karya) and record them in the global config
   scan [options]                          discover local agent session stores on this machine
   search [options] <words>                find questions/answers across every agent (this folder, or --global)
   list [options]                          list available sessions across stores
@@ -58,6 +59,34 @@ Examples:
   crossmem help load
 `
 
+const initHelpText = `Usage: crossmem init [options]
+
+Scan this machine for agent profiles and record them in the global config
+(~/.config/crossmemcli/config.json, or $CROSSMEM_CONFIG), so list, load and
+search cover every account and not just the default one.
+
+Claude Code and Codex can run with several profiles, each a separate session
+store: ~/.claude, ~/.claude-work, ~/.claude-personal, ~/.codex-alt, and so on.
+init looks in the home directory for those (and Karya's ~/.karya*), skips ones
+crossmem already reads, collapses symlinks that point at the same store, and
+adds the rest under "extraStores". Run it again whenever you add a profile; it
+only ever adds, and changes nothing when nothing is new.
+
+For a store init cannot find (another drive, a mounted home), name it:
+  crossmem init --add claude=/Volumes/work/.claude/projects
+
+Options:
+  --dry-run                               show what would be added, write nothing
+  --add <key>=<path>                      also register this store; key is a provider or provider:kind (repeatable)
+  --json                                  print the result as JSON
+  -h, --help                              display help for command
+
+Examples:
+  crossmem init --dry-run
+  crossmem init
+  crossmem init --add codex=~/work/.codex/sessions
+`
+
 const scanHelpText = `Usage: crossmem scan [options]
 
 Discover known local context stores without reading transcript contents.
@@ -87,7 +116,7 @@ tool are shown once. Keys, tokens and passwords are replaced by [REDACTED].
 Options:
   --global                                search every folder, not just this one
   --folder <path>                         search sessions for this folder
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --since <duration>                      only sessions modified within e.g. 30d, 12h (default: all time)
   --limit <number>                        maximum hits (default: 20)
   --include-current                       also search the session this process is running inside
@@ -116,7 +145,7 @@ your own live session just hands you back the context you already have. Pass
 --include-current to see it.
 
 Options:
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --folder <path>                         only show sessions whose working directory is this folder
   --limit <number>                        maximum sessions to print (default: 50)
   --include-current                       also show the session this process is running inside
@@ -140,7 +169,7 @@ history and references active repo instruction files; the consuming agent decide
 to summarize or request more context.
 
 Options:
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --limit <number>                        maximum sessions to include (default: 10)
   --mode <summary|full>                   excerpt size (default: defaults.mode from config, else summary)
   --full                                  shorthand for --mode full
@@ -174,7 +203,7 @@ Files:
   sources.json                            discovered store and instruction metadata
 
 Options:
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --limit <number>                        maximum sessions to include (default: 10)
   --mode <summary|full>                   excerpt size (default: defaults.mode from config, else summary)
   --full                                  shorthand for --mode full
@@ -216,7 +245,7 @@ rewritten.
 
 Options:
   --out <dir>                             output directory (default: <folder>/.crossmem, else dumpDir / ~/.assets/convdump)
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --limit <number>                        max sessions (default: all)
   --format <qa|chat>                      qa writes qa.jsonl, chat writes train.jsonl (default: qa)
   --since <YYYY-MM-DD>                    keep pairs from this day on (UTC)
@@ -393,6 +422,8 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 	}
 
 	switch args[0] {
+	case "init":
+		return runInit(args[1:], stdout)
 	case "scan":
 		return runScan(args[1:], stdout)
 	case "search":
@@ -437,6 +468,8 @@ func runHelp(args []string, stdout io.Writer) error {
 
 func commandHelp(command string) (string, bool) {
 	switch command {
+	case "init":
+		return initHelpText, true
 	case "scan":
 		return scanHelpText, true
 	case "search":
@@ -784,6 +817,17 @@ func runScan(args []string, stdout io.Writer) error {
 	if *jsonOut {
 		return writeJSON(stdout, stores)
 	}
+	defer func() {
+		var fresh []string
+		for _, p := range crossmem.DiscoverProfiles() {
+			if !p.Registered {
+				fresh = append(fresh, p.Path)
+			}
+		}
+		if len(fresh) > 0 {
+			fmt.Fprintf(stdout, "\n%d agent profile(s) found that crossmem does not read yet: %s\nrun `crossmem init` to add them\n", len(fresh), strings.Join(fresh, ", "))
+		}
+	}()
 	for _, store := range stores {
 		fmt.Fprintf(stdout, "%s: %s\n", store.Provider, store.Path)
 		fmt.Fprintf(stdout, "  kind: %s\n", store.Kind)
@@ -1185,4 +1229,58 @@ func parseSince(value string) (time.Duration, error) {
 		return 0, fmt.Errorf("crossmem search: bad --since %q (try 30d, 12h)", value)
 	}
 	return d, nil
+}
+
+type addFlag map[string][]string
+
+func (a addFlag) String() string { return "" }
+func (a addFlag) Set(value string) error {
+	key, path, ok := strings.Cut(value, "=")
+	if !ok || strings.TrimSpace(key) == "" || strings.TrimSpace(path) == "" {
+		return fmt.Errorf("want <key>=<path>, got %q", value)
+	}
+	a[strings.TrimSpace(key)] = append(a[strings.TrimSpace(key)], strings.TrimSpace(path))
+	return nil
+}
+
+func runInit(args []string, stdout io.Writer) error {
+	if isHelpRequest(args) {
+		_, _ = fmt.Fprint(stdout, initHelpText)
+		return nil
+	}
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dry := fs.Bool("dry-run", false, "show what would be added")
+	jsonOut := fs.Bool("json", false, "print JSON")
+	add := addFlag{}
+	fs.Var(add, "add", "register a store as key=path")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("crossmem init: %w", err)
+	}
+	res, err := crossmem.InitProfiles(crossmem.InitOptions{DryRun: *dry, Add: add})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return writeJSON(stdout, res)
+	}
+	for _, p := range res.Already {
+		fmt.Fprintf(stdout, "have   %-22s %s\n", p.Key, p.Path)
+	}
+	verb := "added "
+	if *dry {
+		verb = "would add"
+	}
+	for _, p := range res.Added {
+		fmt.Fprintf(stdout, "%s %-22s %s\n", verb, p.Key, p.Path)
+	}
+	switch {
+	case len(res.Added) == 0:
+		fmt.Fprintf(stdout, "nothing new to add (config: %s)\n", res.Config)
+	case *dry:
+		fmt.Fprintf(stdout, "dry run: nothing written (config: %s)\n", res.Config)
+	default:
+		fmt.Fprintf(stdout, "wrote %s\n", res.Config)
+	}
+	return nil
 }

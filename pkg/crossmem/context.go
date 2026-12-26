@@ -257,6 +257,8 @@ func extractObject(obj map[string]any, provider string) string {
 		return extractCodex(obj)
 	case provider == "claude":
 		return extractClaude(obj)
+	case provider == "karya":
+		return extractKarya(obj)
 	// Copilot in VS Code stores chat in the VS Code chat journal format.
 	case isVSCodeChat(provider):
 		return extractCopilot(obj)

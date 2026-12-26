@@ -63,6 +63,8 @@ func eventsFromLine(line []byte, provider string) []event {
 		return codexLineEvents(line)
 	case provider == "claude":
 		return claudeLineEvents(line)
+	case provider == "karya":
+		return karyaLineEvents(line)
 	case isVSCodeChat(provider):
 		var obj map[string]any
 		if json.Unmarshal(line, &obj) != nil {
