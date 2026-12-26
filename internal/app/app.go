@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/muthuishere/crossmemcli/internal/version"
 	"github.com/muthuishere/crossmemcli/pkg/crossmem"
@@ -25,6 +27,7 @@ Options:
 
 Commands:
   scan [options]                          discover local agent session stores on this machine
+  search [options] <words>                find questions/answers across every agent (this folder, or --global)
   list [options]                          list available sessions across stores
   sessions [options]                      alias for list
   load [options] [folder]                 print a portable context bundle for a repo or folder
@@ -66,6 +69,36 @@ Options:
 Examples:
   crossmem scan
   crossmem scan --json
+`
+
+const searchHelpText = `Usage: crossmem search [options] <words>
+
+Find past questions and answers by words, across every agent's sessions
+(Claude, Codex, Devin, Copilot, OpenCode, agy). Only questions and answers are
+searched, not tool output, so it is fast. Every word must appear in the turn.
+
+Default scope is the current folder (and its git worktrees). Pass --global to
+search every folder, or --folder <path> for another one.
+
+Each hit shows the date, folder, a short snippet and the session ref to load
+with: crossmem load --session <ref>. Identical turns found in more than one
+tool are shown once. Keys, tokens and passwords are replaced by [REDACTED].
+
+Options:
+  --global                                search every folder, not just this one
+  --folder <path>                         search sessions for this folder
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --since <duration>                      only sessions modified within e.g. 30d, 12h (default: all time)
+  --limit <number>                        maximum hits (default: 20)
+  --include-current                       also search the session this process is running inside
+  --no-worktrees                          match only this folder, not the repo's other git worktrees
+  --json                                  print hits as JSON
+  -h, --help                              display help for command
+
+Examples:
+  crossmem search "rate limit"
+  crossmem search --global --since 30d npm trusted publishing
+  crossmem search --provider codex --json oauth refresh
 `
 
 const listHelpText = `Usage: crossmem list [options] [folder]
@@ -362,6 +395,8 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 	switch args[0] {
 	case "scan":
 		return runScan(args[1:], stdout)
+	case "search":
+		return runSearch(args[1:], stdout)
 	case "list", "sessions":
 		return runList(args[1:], stdout)
 	case "load", "context":
@@ -404,6 +439,8 @@ func commandHelp(command string) (string, bool) {
 	switch command {
 	case "scan":
 		return scanHelpText, true
+	case "search":
+		return searchHelpText, true
 	case "list", "sessions":
 		return listHelpText, true
 	case "load", "context":
@@ -969,7 +1006,7 @@ func flagTakesValue(arg string) bool {
 	}
 	switch name {
 	case "json", "full", "include-current", "subagents", "no-worktrees", "no-questions", "merge",
-		"dry-run", "force", "prune", "pull", "skills", "agents", "help", "h",
+		"global", "dry-run", "force", "prune", "pull", "skills", "agents", "help", "h",
 		"version", "V", "init":
 		return false
 	default:
@@ -1038,4 +1075,114 @@ func resolveIncludeAgents(force bool) bool {
 	}
 	_, err := exec.LookPath("codex")
 	return err == nil
+}
+
+func runSearch(args []string, stdout io.Writer) error {
+	if isHelpRequest(args) {
+		_, _ = fmt.Fprint(stdout, searchHelpText)
+		return nil
+	}
+	// Words may sit anywhere among the flags, so split them out first.
+	flagArgs := []string{}
+	words := []string{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			flagArgs = append(flagArgs, arg)
+			if flagTakesValue(arg) && i+1 < len(args) {
+				flagArgs = append(flagArgs, args[i+1])
+				i++
+			}
+			continue
+		}
+		words = append(words, arg)
+	}
+	fs := flag.NewFlagSet("search", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	global := fs.Bool("global", false, "search every folder")
+	folder := fs.String("folder", "", "folder")
+	provider := fs.String("provider", "all", "provider")
+	since := fs.String("since", "", "only sessions modified within this duration")
+	limit := fs.Int("limit", 20, "limit")
+	jsonOut := fs.Bool("json", false, "print JSON")
+	includeCurrent := fs.Bool("include-current", false, "include the current session")
+	noWorktrees := fs.Bool("no-worktrees", false, "match only this folder")
+	if err := fs.Parse(flagArgs); err != nil {
+		return err
+	}
+	query := strings.TrimSpace(strings.Join(words, " "))
+	if query == "" {
+		return fmt.Errorf("crossmem search: give the words to look for\n\n%s", searchHelpText)
+	}
+	cwd := *folder
+	if !*global && cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	var window time.Duration
+	if *since != "" {
+		d, err := parseSince(*since)
+		if err != nil {
+			return err
+		}
+		window = d
+	}
+	sp := startSpinner(os.Stderr, "Searching sessions…")
+	hits, err := crossmem.SearchSessions(crossmem.SearchOptions{
+		Query:               query,
+		Provider:            *provider,
+		CWD:                 cwd,
+		Since:               window,
+		Limit:               *limit,
+		IncludeCurrent:      *includeCurrent,
+		SkipLinkedWorktrees: *noWorktrees,
+	})
+	sp.Stop()
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		if hits == nil {
+			hits = []crossmem.Hit{}
+		}
+		return writeJSON(stdout, hits)
+	}
+	if len(hits) == 0 {
+		fmt.Fprintln(stdout, "no matches")
+		return nil
+	}
+	for i, h := range hits {
+		when := h.Time
+		if t, err := time.Parse(time.RFC3339, h.Time); err == nil {
+			when = t.Local().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(stdout, "%d. %s  %s  (%s)\n", i+1, h.Provider, when, h.In)
+		if h.Folder != "" {
+			fmt.Fprintf(stdout, "  folder:  %s\n", h.Folder)
+		}
+		fmt.Fprintf(stdout, "  match:   %s\n", h.Snippet)
+		if h.In == "answer" && h.Question != "" {
+			fmt.Fprintf(stdout, "  asked:   %s\n", h.Question)
+		}
+		fmt.Fprintf(stdout, "  load:    crossmem load --session %s\n", h.Ref)
+	}
+	return nil
+}
+
+// parseSince accepts Go durations plus a d (days) and w (weeks) suffix.
+func parseSince(value string) (time.Duration, error) {
+	value = strings.TrimSpace(value)
+	for suffix, unit := range map[string]time.Duration{"d": 24 * time.Hour, "w": 7 * 24 * time.Hour} {
+		if strings.HasSuffix(value, suffix) {
+			n, err := strconv.Atoi(strings.TrimSuffix(value, suffix))
+			if err != nil || n <= 0 {
+				return 0, fmt.Errorf("crossmem search: bad --since %q (try 30d, 12h)", value)
+			}
+			return time.Duration(n) * unit, nil
+		}
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("crossmem search: bad --since %q (try 30d, 12h)", value)
+	}
+	return d, nil
 }

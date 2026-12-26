@@ -1,6 +1,6 @@
 ---
 name: crossmem-loader
-description: Portable agent memory for a folder, via the crossmem CLI — it reads the local session stores of Claude Code, Codex, Devin (CLI and desktop), Copilot (VS Code and CLI), and OpenCode. Use it FIRST, before listing or reading files, for (1) RESUMING — pick up where I left off, resume, continue where I was, what was I doing here, where did I leave off, catch me up on this folder, load context, load my last session, resume from another agent/tool, I hit a usage limit in Codex/Claude, import Claude/Codex/Devin/Copilot/OpenCode memory; (2) PERSISTING — save this context, write a context file, commit the context, so the next session doesn't re-pay for this; (3) EXPORT / IMPORT — export all sessions as Q&A jsonl, import qa.jsonl, training corpus, RAG corpus, dump every conversation, no model names, carry conversations to another machine; (4) DIAGNOSING — crossmem can't see my Codex/Devin sessions, no sessions found, where does it look for X, my tool keeps its sessions somewhere else.
+description: Portable agent memory for a folder, via the crossmem CLI — it reads the local session stores of Claude Code, Codex, Devin (CLI and desktop), Copilot (VS Code and CLI), Antigravity (agy), and OpenCode. Use it FIRST, before listing or reading files, for (1) RESUMING — pick up where I left off, resume, continue where I was, what was I doing here, where did I leave off, catch me up on this folder, load context, load my last session, resume from another agent/tool, I hit a usage limit in Codex/Claude, import Claude/Codex/Devin/Copilot/OpenCode memory; (2) PERSISTING — save this context, write a context file, commit the context, so the next session doesn't re-pay for this; (3) EXPORT / IMPORT — export all sessions as Q&A jsonl, import qa.jsonl, training corpus, RAG corpus, dump every conversation, no model names, carry conversations to another machine; (4) DIAGNOSING — crossmem can't see my Codex/Devin sessions, no sessions found, where does it look for X, my tool keeps its sessions somewhere else.
 ---
 
 # CrossMem
@@ -22,6 +22,22 @@ across tools, and guessing wastes the tokens it exists to save.
 | Export / import conversations (training, RAG, another machine) | `crossmem export` / `crossmem import` | `references/portability.md` |
 | "It can't find my sessions" | `crossmem scan`, then config | `references/troubleshooting.md` |
 | To know the repo's standing rules | `crossmem guardrails .` | Guardrails, below |
+
+## Search first, then load only the hits
+
+When the user asks "what did we decide about X", "did I already solve Y", "find where we discussed Z", or you need
+context on a topic and not a whole session, search before loading anything:
+
+```sh
+crossmem search "rate limit"                       # this folder (and its git worktrees)
+crossmem search --global --since 30d npm publish   # every folder, last 30 days
+crossmem search --json --limit 10 oauth refresh    # machine-readable
+```
+
+It searches only questions and answers (not tool output) across every agent, shows each turn once, and replaces keys
+and passwords with `[REDACTED]`. Every word must match. Each hit prints a date, folder, snippet and a
+`crossmem load --session <ref>` line: load just the one or two hits that matter, never the whole folder.
+A global search over a long window can take tens of seconds; narrow with `--since`, `--provider` or a folder.
 
 ## The load flow (the hot path)
 

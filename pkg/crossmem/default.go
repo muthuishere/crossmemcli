@@ -4,6 +4,11 @@ package crossmem
 // from $CROSSMEM_CONFIG or the default path, current sessions and debug output
 // from the environment. Code embedding crossmem should prefer New.
 
+// SearchSessions is Client.Search on the default client.
+func SearchSessions(opts SearchOptions) ([]Hit, error) {
+	return defaultClient().search(opts)
+}
+
 // ListSessions lists sessions across every store on the default client.
 func ListSessions(opts ListOptions) ([]Session, error) { return defaultClient().listSessions(opts) }
 
