@@ -114,7 +114,12 @@ func (c *Client) plan() budget.Plan {
 }
 
 // HeapLimit is the soft Go heap limit for a command run on the default client.
-func HeapLimit() int64 { return defaultClient().plan().Heap }
+func HeapLimit() int64 { return defaultClient().HeapLimit() }
+
+// HeapLimit is the share of the budget meant for the Go heap. The library never
+// calls debug.SetMemoryLimit, which is process-wide; a host that wants the
+// backstop may pass it this value.
+func (c *Client) HeapLimit() int64 { return c.plan().Heap }
 
 // MemoryLimit is the memory setting in effect, for `crossmem config`.
 type MemoryLimit struct {
@@ -126,9 +131,13 @@ type MemoryLimit struct {
 	Note  string `json:"note,omitempty"`
 }
 
-// MemoryLimits reports the default client's setting.
-func MemoryLimits() MemoryLimit {
-	c := defaultClient()
+// MemoryLimits reports the default client's setting, which the package-level
+// functions run under.
+func MemoryLimits() MemoryLimit { return defaultClient().MemoryLimit() }
+
+// MemoryLimit reports the limit this client's calls run under. Another crossmem
+// process with a lower one lowers it further while both are running.
+func (c *Client) MemoryLimit() MemoryLimit {
 	percent := c.config.Memory.Percent
 	set := percent > 0
 	if !set {

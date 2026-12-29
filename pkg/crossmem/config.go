@@ -112,6 +112,37 @@ func SetMemoryPercent(value string) (string, MemoryConfig, error) {
 	return path, memory, os.Rename(tmp, path)
 }
 
+// checkPercent brings a percent from code into range. NaN and values that are
+// not positive are no setting at all.
+func checkPercent(name string, v float64) MemoryConfig {
+	switch {
+	case !(v > 0):
+		return MemoryConfig{Note: fmt.Sprintf("%s %g is not a positive number; using the default %g", name, v, budget.Default())}
+	case v < budget.MinPercent:
+		return MemoryConfig{Percent: budget.MinPercent, Note: fmt.Sprintf("%s %g is too low; using %d", name, v, budget.MinPercent)}
+	case v > budget.MaxPercent:
+		return MemoryConfig{Percent: budget.MaxPercent, Note: fmt.Sprintf("%s %g is too high; using %d", name, v, budget.MaxPercent)}
+	}
+	return MemoryConfig{Percent: v}
+}
+
+// lowerMemory combines two settings: the lower percent of those that set one,
+// and both notes.
+func lowerMemory(a, b MemoryConfig) MemoryConfig {
+	// A percent of zero sets nothing.
+	out := MemoryConfig{Percent: a.Percent, Note: a.Note}
+	if b.Percent > 0 && (!(out.Percent > 0) || b.Percent < out.Percent) {
+		out.Percent = b.Percent
+	}
+	if b.Note != "" && b.Note != a.Note {
+		if out.Note != "" {
+			out.Note += "; "
+		}
+		out.Note += b.Note
+	}
+	return out
+}
+
 // parseMemory never fails: a bad limit must not discard the rest of the file,
 // and must not go unmentioned.
 func parseMemory(raw json.RawMessage) MemoryConfig {

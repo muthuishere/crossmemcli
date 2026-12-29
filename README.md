@@ -79,6 +79,19 @@ Without a setting the share follows the machine; a value you set always wins. 1 
 
 The 8 and 16 GB rows were simulated with `CROSSMEM_MEMORY_BUDGET` on an 18-core, 48 GB machine, so a real machine with fewer cores will be slower. Above about 3% of 48 GB all 8 workers already run; a higher share only lets more large transcripts be read side by side, and peak memory of one search stayed under 0.5 GB in every run.
 
+### Using the library
+
+The library is bounded by the same gate as the CLI: every call that reads sessions takes it, so clients in your process, other processes and the `crossmem` command run one at a time and share one budget.
+
+```go
+c, err := crossmem.New(crossmem.Options{MemoryPercent: 3, Notice: os.Stderr})
+limit := c.MemoryLimit()                  // Percent, Set, Total bytes, Note
+debug.SetMemoryLimit(c.HeapLimit())       // optional, and yours to decide: it is process-wide
+hits, err := c.Search(ctx, crossmem.SearchOptions{Query: "rate limit"}) // cancel ctx to stop waiting
+```
+
+`MemoryPercent` is clamped to 1 to 20; zero, NaN or a negative value leaves the user's config file, else the default for the machine. The user's file limit still applies when you pass your own `Config`, and the lower value wins. Calls wait for as long as another holds the gate, so give them a context with a deadline. Package-level functions such as `ExportConversations` follow the user's config only and cannot be canceled. A `Notice` or `Debug` writer must not call back into the library: it may be called while the gate is held.
+
 ## As a Go library
 
 ```go

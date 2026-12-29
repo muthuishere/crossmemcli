@@ -52,6 +52,10 @@ func runHelper(mode string) {
 		}
 		fmt.Println("held")
 		time.Sleep(time.Minute)
+	case "many":
+		if err := manyClients(os.Getenv(helperRootEnv)); err != nil {
+			panic(err)
+		}
 	case "search":
 		hits, err := c.Search(context.Background(), SearchOptions{Query: "needle", Limit: 100})
 		if err != nil {

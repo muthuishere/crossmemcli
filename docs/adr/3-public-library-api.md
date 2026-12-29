@@ -96,3 +96,13 @@ Found while implementing; the decision above already reflects them.
 | **Parallel CLI** — 12 `crossmem list . --json` processes at once | All exit 0, byte-identical output. |
 
 CI (`.github/workflows/ci.yml`) now runs the suite on ubuntu, windows, and macos, so the Windows path handling a library consumer depends on is executed, not just cross-compiled. The stress tests themselves ran on macOS only; CI vets them on every OS.
+
+## Addendum: memory bound (2026-12-29, issue #6)
+
+The library is limited the same way as the CLI, because a host process can exhaust a machine just as well.
+
+- Every public function that reads sessions takes one per-user gate (a kernel file lock). Clients in one process exclude each other exactly as processes do, so concurrent calls now run one at a time. The isolation result above still holds, but its calls are no longer parallel.
+- `Options.MemoryPercent` sets the share. The lowest of the option, the config in use and the user's config file wins: a host that passes its own `Config` replaces the user's stores, not the user's limit.
+- `Client.MemoryLimit` and `Client.HeapLimit` report it. `debug.SetMemoryLimit` is process-wide, so only the host calls it.
+- One deliberate piece of process-global state: large JSON lines are decoded one at a time per process, because memory is per process.
+- Gated functions never call other gated functions; a test runs each of them to keep it so.

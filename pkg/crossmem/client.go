@@ -30,6 +30,12 @@ type Options struct {
 	// Debug receives diagnostic lines. nil discards them. Transcript contents
 	// are never written to it.
 	Debug io.Writer
+	// MemoryPercent is the percent of physical RAM that all crossmem processes
+	// may use together, 1 to 20. Out of range is clamped with a Notice. Zero
+	// leaves it to the user's config file, else to the default for this
+	// machine. When the user's file sets a limit too the lower one wins, so an
+	// application cannot raise a limit its user chose.
+	MemoryPercent float64
 	// Notice receives short messages meant for the person running the command:
 	// waiting for another crossmem process, or transcript text that was too
 	// large to read. nil discards them.
@@ -66,6 +72,7 @@ func New(opts Options) (*Client, error) {
 		}
 		c.config = config
 	}
+	c.config.Memory = c.memorySetting(opts)
 	if opts.CurrentSessionIDs != nil {
 		c.currentIDs = map[string]bool{}
 		for _, id := range opts.CurrentSessionIDs {
@@ -77,6 +84,24 @@ func New(opts Options) (*Client, error) {
 		c.currentIDs = envCurrentSessionIDs()
 	}
 	return c, nil
+}
+
+// memorySetting is the lowest of the limits that apply: the config in use, the
+// user's config file when the caller supplied its own config, and the option.
+func (c *Client) memorySetting(opts Options) MemoryConfig {
+	memory := c.config.Memory
+	if opts.Config != nil {
+		// A supplied Config replaces the file's stores, not the user's limit.
+		user, err := LoadConfig()
+		if err != nil {
+			c.log.debugf("config load for memory limit err=%q", err)
+		}
+		memory = lowerMemory(memory, user.Memory)
+	}
+	if opts.MemoryPercent != 0 {
+		memory = lowerMemory(memory, checkPercent("Options.MemoryPercent", opts.MemoryPercent))
+	}
+	return memory
 }
 
 // LoadMode selects how much of a session Load renders.
