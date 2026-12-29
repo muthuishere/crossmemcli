@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -60,6 +61,13 @@ func exportFor(t *testing.T, c *Client, opts ConvExportOptions) ([]QARecord, []m
 	return recs, raws, string(b)
 }
 
+// jsonText is s as it appears inside a JSON string: Windows paths have
+// backslashes.
+func jsonText(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b[1 : len(b)-1])
+}
+
 // assertNoLeak fails when any banned marker — a model or agent name, token
 // counts, harness preambles — reaches the export.
 func assertNoLeak(t *testing.T, output string, banned ...string) {
@@ -73,8 +81,9 @@ func assertNoLeak(t *testing.T, output string, banned ...string) {
 
 func writeGrokSession(t *testing.T, root string, cwd string, id string) {
 	t.Helper()
-	dir := filepath.Join(root, strings.ReplaceAll(cwd, "/", "%2F"), id)
-	mustWrite(t, filepath.Join(dir, "summary.json"), `{"info":{"id":"`+id+`","cwd":"`+cwd+`"},"generated_title":"Fix the exporter","created_at":"2026-11-01T10:00:00Z","updated_at":"2026-11-01T10:05:00Z","current_model_id":"grok-9-secret-model","agent_name":"grok-build-plan"}`)
+	// Grok names this folder after the workspace; summary.json is what is read.
+	dir := filepath.Join(root, "%2Fwork%2F"+filepath.Base(filepath.Dir(cwd)), id)
+	mustWrite(t, filepath.Join(dir, "summary.json"), `{"info":{"id":"`+id+`","cwd":"`+jsonText(cwd)+`"},"generated_title":"Fix the exporter","created_at":"2026-11-01T10:00:00Z","updated_at":"2026-11-01T10:05:00Z","current_model_id":"grok-9-secret-model","agent_name":"grok-build-plan"}`)
 	mustWrite(t, filepath.Join(dir, "rewind_points.jsonl"), jsonLines(
 		`{"prompt_index":0,"created_at":"2026-11-01T10:00:01Z","file_snapshots":{}}`,
 		`{"prompt_index":1,"created_at":"2026-11-01T10:03:00Z","file_snapshots":{}}`,
@@ -173,8 +182,8 @@ func writeKimiSession(t *testing.T, root string, ws string, id string, state str
 func TestKimiListLoadExport(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "repo")
 	root := filepath.Join(t.TempDir(), "kimi", "sessions")
-	writeKimiSession(t, root, work, "session_v1", `{"createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-01T00:00:00Z","title":"New Session","isCustomTitle":false,"workDir":"`+work+`"}`)
-	writeKimiSession(t, root, work, "session_v2", `{"id":"session_v2","version":2,"cwd":"`+work+`","createdAt":1793000000000,"updatedAt":1793000003000,"isCustomTitle":false}`)
+	writeKimiSession(t, root, work, "session_v1", `{"createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-01T00:00:00Z","title":"New Session","isCustomTitle":false,"workDir":"`+jsonText(work)+`"}`)
+	writeKimiSession(t, root, work, "session_v2", `{"id":"session_v2","version":2,"cwd":"`+jsonText(work)+`","createdAt":1793000000000,"updatedAt":1793000003000,"isCustomTitle":false}`)
 	c := newTestClient(t, map[string]string{"kimi:sessions": root})
 
 	sessions, err := c.listSessions(ListOptions{Provider: "kimi", CWD: work, Limit: 10, Questions: true})
@@ -227,7 +236,7 @@ func TestGeminiListLoadExport(t *testing.T) {
 		`{"id":"i1","timestamp":"2026-11-04T12:37:06.000Z","type":"info","content":"Request cancelled."}`,
 	))
 	// An older release: one JSON document, no .project_root, folder named in projects.json.
-	mustWrite(t, filepath.Join(home, "projects.json"), `{"projects":{"`+legacy+`":"legacy"}}`)
+	mustWrite(t, filepath.Join(home, "projects.json"), `{"projects":{"`+jsonText(legacy)+`":"legacy"}}`)
 	mustWrite(t, filepath.Join(root, "legacy", "chats", "session-2026-10-01T09-00-aaaabbbb.json"), `{"sessionId":"aaaabbbb-0000-0000-0000-000000000000","startTime":"2026-10-01T09:00:00Z","lastUpdated":"2026-10-01T09:01:00Z","messages":[{"id":"u","timestamp":"2026-10-01T09:00:10Z","type":"user","content":"old question"},{"id":"g","timestamp":"2026-10-01T09:00:20Z","type":"gemini","content":"old answer","model":"gemini-9-secret"}]}`)
 	c := newTestClient(t, map[string]string{"gemini:chats": root})
 
@@ -296,7 +305,11 @@ func writeAntigravityStore(t *testing.T, dir string, work string) string {
 			t.Fatal(err)
 		}
 	}
-	uri := `["file://` + strings.ReplaceAll(work, " ", "%20") + `"]`
+	slashed := filepath.ToSlash(work)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	uri := `["file://` + strings.ReplaceAll(slashed, " ", "%20") + `"]`
 	mustExec := func(q string, args ...any) {
 		if _, err := db.Exec(q, args...); err != nil {
 			t.Fatal(err)
@@ -379,10 +392,10 @@ func TestSlimExportMatchesFullWithoutMessages(t *testing.T) {
 	grokRoot := filepath.Join(t.TempDir(), "grok")
 	writeGrokSession(t, grokRoot, work, "grok-slim")
 	kimiRoot := filepath.Join(t.TempDir(), "kimi")
-	writeKimiSession(t, kimiRoot, work, "session_slim", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+work+`"}`)
+	writeKimiSession(t, kimiRoot, work, "session_slim", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+jsonText(work)+`"}`)
 	claudeRoot := filepath.Join(t.TempDir(), "claude")
 	mustWrite(t, filepath.Join(claudeRoot, "-repo", "claude-slim.jsonl"), jsonLines(
-		`{"type":"user","cwd":"`+work+`","timestamp":"2026-11-01T00:00:00Z","message":{"content":"run the tests"}}`,
+		`{"type":"user","cwd":"`+jsonText(work)+`","timestamp":"2026-11-01T00:00:00Z","message":{"content":"run the tests"}}`,
 		`{"type":"assistant","timestamp":"2026-11-01T00:00:01Z","message":{"content":[{"type":"thinking","thinking":"go test"},{"type":"tool_use","name":"Bash","input":{"command":"go test ./..."}},{"type":"text","text":"Running them."}]}}`,
 		`{"type":"user","timestamp":"2026-11-01T00:00:02Z","toolUseResult":"ok all","message":{"content":[{"type":"tool_result","content":"ok all"}]}}`,
 		`{"type":"assistant","timestamp":"2026-11-01T00:00:03Z","message":{"content":[{"type":"text","text":"All green."}]}}`,
@@ -422,7 +435,7 @@ func TestSlimExportMatchesFullWithoutMessages(t *testing.T) {
 func TestIncrementalExportMergesWithoutDuplicates(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "repo")
 	kimiRoot := filepath.Join(t.TempDir(), "kimi")
-	writeKimiSession(t, kimiRoot, work, "session_grow", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+work+`"}`)
+	writeKimiSession(t, kimiRoot, work, "session_grow", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+jsonText(work)+`"}`)
 	ocPath := filepath.Join(t.TempDir(), "opencode", "opencode.db")
 	mustWriteOpenCodeDB(t, ocPath, true, []ocSession{{id: "ses_old", directory: work, title: "old", updated: 1700000000000, question: "old question", answer: "old answer"}})
 	devinPath := filepath.Join(t.TempDir(), "devin", "sessions.db")
@@ -636,7 +649,7 @@ func TestMergeExport(t *testing.T) {
 func TestClientExportImportAndPairs(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "repo")
 	kimiRoot := filepath.Join(t.TempDir(), "kimi")
-	writeKimiSession(t, kimiRoot, work, "session_lib", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+work+`"}`)
+	writeKimiSession(t, kimiRoot, work, "session_lib", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+jsonText(work)+`"}`)
 	c := newTestClient(t, map[string]string{"kimi:sessions": kimiRoot})
 	ctx := context.Background()
 	out := t.TempDir()
@@ -704,7 +717,7 @@ func TestIncrementalKeepsSyncPointWhenAStoreFails(t *testing.T) {
 func TestExportSinceKeepsPairsAndReplaces(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "repo")
 	kimiRoot := filepath.Join(t.TempDir(), "kimi")
-	writeKimiSession(t, kimiRoot, work, "session_since", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+work+`"}`)
+	writeKimiSession(t, kimiRoot, work, "session_since", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+jsonText(work)+`"}`)
 	c := newTestClient(t, map[string]string{"kimi:sessions": kimiRoot})
 	// The turn is at 2026-10-26T07:33:21Z.
 	for since, want := range map[string]int{
@@ -720,5 +733,56 @@ func TestExportSinceKeepsPairsAndReplaces(t *testing.T) {
 		if len(recs) != want || res.Added != nil {
 			t.Fatalf("since %s: %d records, added %v; want %d", since, len(recs), res.Added, want)
 		}
+	}
+}
+
+// cancelAfter is a context that becomes canceled after its Err has been asked a
+// number of times: a way to cancel in the middle of a run.
+type cancelAfter struct {
+	context.Context
+	left *atomic.Int64
+}
+
+func (c cancelAfter) Err() error {
+	if c.left.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestCancelWhileExportingLeavesNothingBehind(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "repo")
+	kimiRoot := filepath.Join(t.TempDir(), "kimi")
+	writeKimiSession(t, kimiRoot, work, "session_cancel", `{"createdAt":"2026-10-01T00:00:00Z","workDir":"`+jsonText(work)+`"}`)
+	c := newTestClient(t, map[string]string{"kimi:sessions": kimiRoot})
+	out := t.TempDir()
+	before := qaLine(t, "earlier", "2020-01-01T00:00:00Z", "q", "a")
+	mustWrite(t, filepath.Join(out, "qa.jsonl"), before)
+
+	// Cancel at each point a run asks, until one gets through.
+	for _, incremental := range []bool{true, false} {
+		canceled := 0
+		for n := int64(0); ; n++ {
+			left := &atomic.Int64{}
+			left.Store(n)
+			_, err := c.Export(cancelAfter{context.Background(), left}, ConvExportOptions{CWD: work, Out: out, Incremental: incremental})
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("after %d checks: %v", n, err)
+			}
+			canceled++
+			got, _ := os.ReadFile(filepath.Join(out, "qa.jsonl"))
+			files, _ := os.ReadDir(out)
+			if string(got) != before || len(files) != 1 {
+				t.Fatalf("after %d checks: %d files, qa.jsonl = %q", n, len(files), got)
+			}
+		}
+		if canceled < 5 {
+			t.Fatalf("only %d points of cancellation", canceled)
+		}
+		mustWrite(t, filepath.Join(out, "qa.jsonl"), before)
+		_ = os.Remove(filepath.Join(out, exportStateName))
 	}
 }
