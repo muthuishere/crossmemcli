@@ -14,6 +14,16 @@
 // several can run in one process. Every read is read-only; credential files,
 // auth databases, and env files are never opened.
 //
+// # Memory
+//
+// Every call that reads sessions takes a per-user gate, shared with other
+// processes and the crossmem command, so one runs at a time and all of them
+// stay within one share of physical RAM. A waiting call returns when its
+// context is done. Set the share with Options.MemoryPercent (the user's config
+// limit still applies; the lower wins) and read it with Client.MemoryLimit. The
+// package never calls debug.SetMemoryLimit; a host may pass it
+// Client.HeapLimit.
+//
 // crossmem does not summarise or judge what it returns. Repo instruction files
 // (Guardrails) are authoritative; session transcripts are context only.
 //

@@ -7,7 +7,10 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/mattn/go-isatty"
 )
 
 // Options configures a Client. The zero value reproduces the CLI: config from
@@ -27,6 +30,16 @@ type Options struct {
 	// Debug receives diagnostic lines. nil discards them. Transcript contents
 	// are never written to it.
 	Debug io.Writer
+	// MemoryPercent is the percent of physical RAM that all crossmem processes
+	// may use together, 1 to 20. Out of range is clamped with a Notice. Zero
+	// leaves it to the user's config file, else to the default for this
+	// machine. When the user's file sets a limit too the lower one wins, so an
+	// application cannot raise a limit its user chose.
+	MemoryPercent float64
+	// Notice receives short messages meant for the person running the command:
+	// waiting for another crossmem process, or transcript text that was too
+	// large to read. nil discards them.
+	Notice io.Writer
 }
 
 // Client reads local agent session stores. It holds no process-global state:
@@ -36,6 +49,9 @@ type Client struct {
 	config     Config
 	currentIDs map[string]bool
 	log        *logger
+	notices    io.Writer
+	// granted is the shared memory total while this client holds the gate.
+	granted *atomic.Int64
 	// ctx is set only on the short-lived copy a public method makes for one
 	// call (see with); it is never stored on a client a caller holds.
 	ctx context.Context
@@ -43,7 +59,7 @@ type Client struct {
 
 // New builds a Client from opts.
 func New(opts Options) (*Client, error) {
-	c := &Client{log: newLogger(opts.Debug)}
+	c := &Client{log: newLogger(opts.Debug), notices: opts.Notice, granted: &atomic.Int64{}}
 	if opts.Config != nil {
 		if err := opts.Config.validate(); err != nil {
 			return nil, err
@@ -56,6 +72,7 @@ func New(opts Options) (*Client, error) {
 		}
 		c.config = config
 	}
+	c.config.Memory = c.memorySetting(opts)
 	if opts.CurrentSessionIDs != nil {
 		c.currentIDs = map[string]bool{}
 		for _, id := range opts.CurrentSessionIDs {
@@ -67,6 +84,24 @@ func New(opts Options) (*Client, error) {
 		c.currentIDs = envCurrentSessionIDs()
 	}
 	return c, nil
+}
+
+// memorySetting is the lowest of the limits that apply: the config in use, the
+// user's config file when the caller supplied its own config, and the option.
+func (c *Client) memorySetting(opts Options) MemoryConfig {
+	memory := c.config.Memory
+	if opts.Config != nil {
+		// A supplied Config replaces the file's stores, not the user's limit.
+		user, err := LoadConfig()
+		if err != nil {
+			c.log.debugf("config load for memory limit err=%q", err)
+		}
+		memory = lowerMemory(memory, user.Memory)
+	}
+	if opts.MemoryPercent != 0 {
+		memory = lowerMemory(memory, checkPercent("Options.MemoryPercent", opts.MemoryPercent))
+	}
+	return memory
 }
 
 // LoadMode selects how much of a session Load renders.
@@ -81,14 +116,16 @@ const (
 
 // List returns sessions across every store, newest first. See ListOptions.
 func (c *Client) List(ctx context.Context, opts ListOptions) ([]Session, error) {
-	return c.with(ctx).listSessions(opts)
+	cc := c.with(ctx)
+	return gated(cc, func() ([]Session, error) { return cc.listSessions(opts) })
 }
 
 // Load renders one session, identified by the Ref from List, as the Markdown
 // context bundle `crossmem load --session` prints.
 func (c *Client) Load(ctx context.Context, ref string, mode LoadMode) (string, error) {
 	cwd, _ := os.Getwd()
-	return c.with(ctx).buildSessionContext(ref, cwd, mode == LoadFull)
+	cc := c.with(ctx)
+	return gated(cc, func() (string, error) { return cc.buildSessionContext(ref, cwd, mode == LoadFull) })
 }
 
 // Transcript returns one session's conversation as typed events, in order.
@@ -99,6 +136,11 @@ func (c *Client) Transcript(ctx context.Context, ref string) (Transcript, error)
 	if err := cc.canceled(); err != nil {
 		return Transcript{}, err
 	}
+	release, err := cc.heavy()
+	if err != nil {
+		return Transcript{}, err
+	}
+	defer release()
 	session, err := cc.resolveRef(ref)
 	if err != nil {
 		return Transcript{}, err
@@ -145,6 +187,14 @@ type Event struct {
 	Name    string    `json:"name,omitempty"`
 	Content string    `json:"content"`
 	Time    time.Time `json:"time,omitzero"`
+}
+
+// notice tells the person running the command something they should know.
+func (c *Client) notice(format string, args ...any) {
+	c.log.debugf(format, args...)
+	if c.notices != nil {
+		fmt.Fprintf(c.notices, "crossmem: "+format+"\n", args...)
+	}
 }
 
 // with returns a copy of c bound to ctx for the duration of one call.
@@ -204,19 +254,36 @@ func defaultClient() *Client {
 	defaultMu.Lock()
 	defer defaultMu.Unlock()
 	if defaultCli == nil {
-		c := &Client{log: newLogger(envDebugWriter()), currentIDs: envCurrentSessionIDs()}
+		c := &Client{log: newLogger(envDebugWriter()), currentIDs: envCurrentSessionIDs(), notices: terminalNotices{os.Stderr}, granted: &atomic.Int64{}}
 		config, err := LoadConfig()
 		if err != nil {
 			// A broken config must not take the whole CLI down: it is logged
 			// and ignored, leaving the built-in candidates in force. `crossmem
 			// config` surfaces the error properly.
 			c.log.debugf("config load err=%q", err)
-			config = Config{Path: config.Path, Exists: config.Exists}
+			// The memory share survives the rest of the file being ignored: a
+			// typo elsewhere must not quietly raise a lowered limit.
+			memory := config.Memory
+			if memory == (MemoryConfig{}) && config.Exists {
+				memory.Note = "the config file could not be used; memory.percent is the default"
+			}
+			config = Config{Path: config.Path, Exists: config.Exists, Memory: memory}
 		}
 		c.config = config
 		defaultCli = c
 	}
 	return defaultCli
+}
+
+// terminalNotices writes notices to stderr, first clearing the line a spinner
+// may be drawing on a terminal.
+type terminalNotices struct{ f *os.File }
+
+func (t terminalNotices) Write(p []byte) (int, error) {
+	if isatty.IsTerminal(t.f.Fd()) {
+		_, _ = t.f.WriteString("\r\033[K")
+	}
+	return t.f.Write(p)
 }
 
 // resetConfig drops the default client so the next call re-reads the config

@@ -12,7 +12,15 @@ import (
 // isolateSkillHome turns it back on against temp dirs.
 func TestMain(m *testing.M) {
 	os.Setenv("CROSSMEM_NO_SKILL_INSTALL", "1")
-	os.Exit(m.Run())
+	// Keep the tests' gate away from the one real crossmem commands use.
+	lock, err := os.MkdirTemp("", "crossmem-lock")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("CROSSMEM_LOCK_DIR", lock)
+	code := m.Run()
+	os.RemoveAll(lock)
+	os.Exit(code)
 }
 
 // isolateSkillHome points the stamp file and both skill targets at temp dirs,

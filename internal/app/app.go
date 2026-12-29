@@ -7,7 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/muthuishere/crossmemcli/internal/version"
 	"github.com/muthuishere/crossmemcli/pkg/crossmem"
@@ -24,7 +27,9 @@ Options:
   -h, --help                              display help for command
 
 Commands:
+  init [options]                          scan for agent profiles (claude, codex, karya) and record them in the global config
   scan [options]                          discover local agent session stores on this machine
+  search [options] <words>                find questions/answers across every agent (this folder, or --global)
   list [options]                          list available sessions across stores
   sessions [options]                      alias for list
   load [options] [folder]                 print a portable context bundle for a repo or folder
@@ -55,6 +60,34 @@ Examples:
   crossmem help load
 `
 
+const initHelpText = `Usage: crossmem init [options]
+
+Scan this machine for agent profiles and record them in the global config
+(~/.config/crossmemcli/config.json, or $CROSSMEM_CONFIG), so list, load and
+search cover every account and not just the default one.
+
+Claude Code and Codex can run with several profiles, each a separate session
+store: ~/.claude, ~/.claude-work, ~/.claude-personal, ~/.codex-alt, and so on.
+init looks in the home directory for those (and Karya's ~/.karya*), skips ones
+crossmem already reads, collapses symlinks that point at the same store, and
+adds the rest under "extraStores". Run it again whenever you add a profile; it
+only ever adds, and changes nothing when nothing is new.
+
+For a store init cannot find (another drive, a mounted home), name it:
+  crossmem init --add claude=/Volumes/work/.claude/projects
+
+Options:
+  --dry-run                               show what would be added, write nothing
+  --add <key>=<path>                      also register this store; key is a provider or provider:kind (repeatable)
+  --json                                  print the result as JSON
+  -h, --help                              display help for command
+
+Examples:
+  crossmem init --dry-run
+  crossmem init
+  crossmem init --add codex=~/work/.codex/sessions
+`
+
 const scanHelpText = `Usage: crossmem scan [options]
 
 Discover known local context stores without reading transcript contents.
@@ -66,6 +99,46 @@ Options:
 Examples:
   crossmem scan
   crossmem scan --json
+`
+
+const searchHelpText = `Usage: crossmem search [options] <words>
+       crossmem search [options] --query "<words>" --query "<words>" ...
+
+Find past questions and answers by words, across every agent's sessions
+(Claude, Codex, Devin, Copilot, OpenCode, agy). Only questions and answers are
+searched, not tool output, so it is fast. Every word must appear in the turn.
+
+Default scope is the current folder (and its git worktrees). Pass --global to
+search every folder, or --folder <path> for another one.
+
+Ask for several things in one run with --query: one pass over the transcripts
+answers all of them, so do that instead of starting one search per question.
+With --json the output is then [{"query": "...", "hits": [...]}].
+
+Only one heavy crossmem command runs at a time, to bound memory (all crossmem
+processes together stay within a share of RAM). Others wait their turn and say so.
+
+Each hit shows the date, folder, a short snippet and the session ref to load
+with: crossmem load --session <ref>. Identical turns found in more than one
+tool are shown once. Keys, tokens and passwords are replaced by [REDACTED].
+
+Options:
+  --global                                search every folder, not just this one
+  --folder <path>                         search sessions for this folder
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
+  --since <duration>                      only sessions modified within e.g. 30d, 12h (default: all time)
+  --limit <number>                        maximum hits, per query (default: 20)
+  --query <words>                         one query; repeatable
+  --include-current                       also search the session this process is running inside
+  --no-worktrees                          match only this folder, not the repo's other git worktrees
+  --json                                  print hits as JSON
+  -h, --help                              display help for command
+
+Examples:
+  crossmem search "rate limit"
+  crossmem search --global --since 30d npm trusted publishing
+  crossmem search --provider codex --json oauth refresh
+  crossmem search --global --query "rate limit" --query "oauth refresh"
 `
 
 const listHelpText = `Usage: crossmem list [options] [folder]
@@ -83,7 +156,7 @@ your own live session just hands you back the context you already have. Pass
 --include-current to see it.
 
 Options:
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --folder <path>                         only show sessions whose working directory is this folder
   --limit <number>                        maximum sessions to print (default: 50)
   --include-current                       also show the session this process is running inside
@@ -107,7 +180,7 @@ history and references active repo instruction files; the consuming agent decide
 to summarize or request more context.
 
 Options:
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --limit <number>                        maximum sessions to include (default: 10)
   --mode <summary|full>                   excerpt size (default: defaults.mode from config, else summary)
   --full                                  shorthand for --mode full
@@ -141,7 +214,7 @@ Files:
   sources.json                            discovered store and instruction metadata
 
 Options:
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --limit <number>                        maximum sessions to include (default: 10)
   --mode <summary|full>                   excerpt size (default: defaults.mode from config, else summary)
   --full                                  shorthand for --mode full
@@ -183,7 +256,7 @@ rewritten.
 
 Options:
   --out <dir>                             output directory (default: <folder>/.crossmem, else dumpDir / ~/.assets/convdump)
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, opencode, or all (default: all)
+  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --limit <number>                        max sessions (default: all)
   --format <qa|chat>                      qa writes qa.jsonl, chat writes train.jsonl (default: qa)
   --since <YYYY-MM-DD>                    keep pairs from this day on (UTC)
@@ -262,6 +335,7 @@ Examples:
 `
 
 const configHelpText = `Usage: crossmem config [options]
+       crossmem config set memory.percent <1-20>
 
 Show the config file location and, for every store, the paths crossmem looks in
 on this machine and which of them exist. Use it to check a store was found, or
@@ -285,6 +359,9 @@ File: ~/.config/crossmemcli/config.json    (override with $CROSSMEM_CONFIG)
     }
   }
 
+  memory        {"percent": N}: share of RAM for all crossmem processes
+                together, 1 to 20; unset, 10 up to 16 GB of RAM and 5 above.
+                "config set memory.percent N" writes it
   defaults      what happens with no flags: mode is "summary" or "full",
                 limit is a session count. A flag on the command line wins.
   stores        replaces the built-in locations for that store
@@ -358,10 +435,20 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 	if args[0] != "install" && args[0] != "uninstall" {
 		ensureSkillsInstalled(stderr)
 	}
+	// A backstop only: what keeps memory bounded is the streaming readers and
+	// the one-heavy-command gate. The Go limit is soft.
+	debug.SetMemoryLimit(crossmem.HeapLimit())
+	// The live heap is small and the garbage large, so the default collects
+	// thousands of times a run. Collect less often, within the limit above.
+	debug.SetGCPercent(300)
 
 	switch args[0] {
+	case "init":
+		return runInit(args[1:], stdout)
 	case "scan":
 		return runScan(args[1:], stdout)
+	case "search":
+		return runSearch(args[1:], stdout)
 	case "list", "sessions":
 		return runList(args[1:], stdout)
 	case "load", "context":
@@ -402,8 +489,12 @@ func runHelp(args []string, stdout io.Writer) error {
 
 func commandHelp(command string) (string, bool) {
 	switch command {
+	case "init":
+		return initHelpText, true
 	case "scan":
 		return scanHelpText, true
+	case "search":
+		return searchHelpText, true
 	case "list", "sessions":
 		return listHelpText, true
 	case "load", "context":
@@ -660,6 +751,20 @@ func runConfig(args []string, stdout io.Writer) error {
 		_, _ = fmt.Fprint(stdout, configHelpText)
 		return nil
 	}
+	if len(args) > 0 && args[0] == "set" {
+		if len(args) != 3 || args[1] != "memory.percent" {
+			return fmt.Errorf("usage: crossmem config set memory.percent <1-20>")
+		}
+		path, memory, err := crossmem.SetMemoryPercent(args[2])
+		if err != nil {
+			return err
+		}
+		if memory.Note != "" {
+			fmt.Fprintf(stdout, "note: %s\n", memory.Note)
+		}
+		fmt.Fprintf(stdout, "memory.percent = %g in %s\n", memory.Percent, path)
+		return nil
+	}
 	fs := flag.NewFlagSet("config", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	initFlag := fs.Bool("init", false, "write a starter config file")
@@ -687,9 +792,10 @@ func runConfig(args []string, stdout io.Writer) error {
 	if *jsonOut {
 		payload := struct {
 			Config crossmem.Config           `json:"config"`
+			Memory crossmem.MemoryLimit      `json:"memory"`
 			Error  string                    `json:"error,omitempty"`
 			Stores []crossmem.StoreCandidate `json:"stores"`
-		}{Config: config, Stores: stores}
+		}{Config: config, Stores: stores, Memory: crossmem.MemoryLimits()}
 		if loadErr != nil {
 			payload.Error = loadErr.Error()
 		}
@@ -710,6 +816,15 @@ func runConfig(args []string, stdout io.Writer) error {
 	if mode == "" {
 		mode = crossmem.ModeSummary + " (built-in)"
 	}
+	memory := crossmem.MemoryLimits()
+	if memory.Note != "" {
+		fmt.Fprintf(stdout, "note:   %s\n", memory.Note)
+	}
+	source := "default for this machine"
+	if memory.Set {
+		source = "set in the config"
+	}
+	fmt.Fprintf(stdout, "memory:        %g%% of RAM (%s), %d MB for all crossmem processes together\n", memory.Percent, source, memory.Total>>20)
 	fmt.Fprintf(stdout, "default mode:  %s\n", mode)
 	if defaults.Limit > 0 {
 		fmt.Fprintf(stdout, "default limit: %d\n", defaults.Limit)
@@ -747,6 +862,17 @@ func runScan(args []string, stdout io.Writer) error {
 	if *jsonOut {
 		return writeJSON(stdout, stores)
 	}
+	defer func() {
+		var fresh []string
+		for _, p := range crossmem.DiscoverProfiles() {
+			if !p.Registered {
+				fresh = append(fresh, p.Path)
+			}
+		}
+		if len(fresh) > 0 {
+			fmt.Fprintf(stdout, "\n%d agent profile(s) found that crossmem does not read yet: %s\nrun `crossmem init` to add them\n", len(fresh), strings.Join(fresh, ", "))
+		}
+	}()
 	for _, store := range stores {
 		fmt.Fprintf(stdout, "%s: %s\n", store.Provider, store.Path)
 		fmt.Fprintf(stdout, "  kind: %s\n", store.Kind)
@@ -969,7 +1095,7 @@ func flagTakesValue(arg string) bool {
 	}
 	switch name {
 	case "json", "full", "include-current", "subagents", "no-worktrees", "no-questions", "merge",
-		"dry-run", "force", "prune", "pull", "skills", "agents", "help", "h",
+		"global", "dry-run", "force", "prune", "pull", "skills", "agents", "help", "h",
 		"version", "V", "init":
 		return false
 	default:
@@ -1038,4 +1164,187 @@ func resolveIncludeAgents(force bool) bool {
 	}
 	_, err := exec.LookPath("codex")
 	return err == nil
+}
+
+func runSearch(args []string, stdout io.Writer) error {
+	if isHelpRequest(args) {
+		_, _ = fmt.Fprint(stdout, searchHelpText)
+		return nil
+	}
+	// Words may sit anywhere among the flags, so split them out first.
+	flagArgs := []string{}
+	words := []string{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			flagArgs = append(flagArgs, arg)
+			if flagTakesValue(arg) && i+1 < len(args) {
+				flagArgs = append(flagArgs, args[i+1])
+				i++
+			}
+			continue
+		}
+		words = append(words, arg)
+	}
+	fs := flag.NewFlagSet("search", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	global := fs.Bool("global", false, "search every folder")
+	folder := fs.String("folder", "", "folder")
+	provider := fs.String("provider", "all", "provider")
+	since := fs.String("since", "", "only sessions modified within this duration")
+	limit := fs.Int("limit", 20, "limit")
+	jsonOut := fs.Bool("json", false, "print JSON")
+	includeCurrent := fs.Bool("include-current", false, "include the current session")
+	noWorktrees := fs.Bool("no-worktrees", false, "match only this folder")
+	var queries repeatedFlag
+	fs.Var(&queries, "query", "one query; repeatable")
+	if err := fs.Parse(flagArgs); err != nil {
+		return err
+	}
+	multi := len(queries) > 0
+	if query := strings.TrimSpace(strings.Join(words, " ")); query != "" {
+		queries = append(repeatedFlag{query}, queries...)
+	}
+	if len(queries) == 0 {
+		return fmt.Errorf("crossmem search: give the words to look for\n\n%s", searchHelpText)
+	}
+	cwd := *folder
+	if !*global && cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	var window time.Duration
+	if *since != "" {
+		d, err := parseSince(*since)
+		if err != nil {
+			return err
+		}
+		window = d
+	}
+	sp := startSpinner(os.Stderr, "Searching sessions…")
+	results, err := crossmem.SearchSessionsMany(crossmem.SearchOptions{
+		Provider:            *provider,
+		CWD:                 cwd,
+		Since:               window,
+		Limit:               *limit,
+		IncludeCurrent:      *includeCurrent,
+		SkipLinkedWorktrees: *noWorktrees,
+	}, queries)
+	sp.Stop()
+	if err != nil {
+		return err
+	}
+	for i := range results {
+		if results[i].Hits == nil {
+			results[i].Hits = []crossmem.Hit{}
+		}
+	}
+	if *jsonOut {
+		// One positional query keeps the plain array of hits.
+		if !multi {
+			return writeJSON(stdout, results[0].Hits)
+		}
+		return writeJSON(stdout, results)
+	}
+	for _, result := range results {
+		if multi {
+			fmt.Fprintf(stdout, "== %s\n", result.Query)
+		}
+		printHits(stdout, result.Hits)
+	}
+	return nil
+}
+
+func printHits(stdout io.Writer, hits []crossmem.Hit) {
+	if len(hits) == 0 {
+		fmt.Fprintln(stdout, "no matches")
+		return
+	}
+	for i, h := range hits {
+		when := h.Time
+		if t, err := time.Parse(time.RFC3339, h.Time); err == nil {
+			when = t.Local().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(stdout, "%d. %s  %s  (%s)\n", i+1, h.Provider, when, h.In)
+		if h.Folder != "" {
+			fmt.Fprintf(stdout, "  folder:  %s\n", h.Folder)
+		}
+		fmt.Fprintf(stdout, "  match:   %s\n", h.Snippet)
+		if h.In == "answer" && h.Question != "" {
+			fmt.Fprintf(stdout, "  asked:   %s\n", h.Question)
+		}
+		fmt.Fprintf(stdout, "  load:    crossmem load --session %s\n", h.Ref)
+	}
+}
+
+// parseSince accepts Go durations plus a d (days) and w (weeks) suffix.
+func parseSince(value string) (time.Duration, error) {
+	value = strings.TrimSpace(value)
+	for suffix, unit := range map[string]time.Duration{"d": 24 * time.Hour, "w": 7 * 24 * time.Hour} {
+		if strings.HasSuffix(value, suffix) {
+			n, err := strconv.Atoi(strings.TrimSuffix(value, suffix))
+			if err != nil || n <= 0 {
+				return 0, fmt.Errorf("crossmem search: bad --since %q (try 30d, 12h)", value)
+			}
+			return time.Duration(n) * unit, nil
+		}
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("crossmem search: bad --since %q (try 30d, 12h)", value)
+	}
+	return d, nil
+}
+
+type addFlag map[string][]string
+
+func (a addFlag) String() string { return "" }
+func (a addFlag) Set(value string) error {
+	key, path, ok := strings.Cut(value, "=")
+	if !ok || strings.TrimSpace(key) == "" || strings.TrimSpace(path) == "" {
+		return fmt.Errorf("want <key>=<path>, got %q", value)
+	}
+	a[strings.TrimSpace(key)] = append(a[strings.TrimSpace(key)], strings.TrimSpace(path))
+	return nil
+}
+
+func runInit(args []string, stdout io.Writer) error {
+	if isHelpRequest(args) {
+		_, _ = fmt.Fprint(stdout, initHelpText)
+		return nil
+	}
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dry := fs.Bool("dry-run", false, "show what would be added")
+	jsonOut := fs.Bool("json", false, "print JSON")
+	add := addFlag{}
+	fs.Var(add, "add", "register a store as key=path")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("crossmem init: %w", err)
+	}
+	res, err := crossmem.InitProfiles(crossmem.InitOptions{DryRun: *dry, Add: add})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return writeJSON(stdout, res)
+	}
+	for _, p := range res.Already {
+		fmt.Fprintf(stdout, "have   %-22s %s\n", p.Key, p.Path)
+	}
+	verb := "added "
+	if *dry {
+		verb = "would add"
+	}
+	for _, p := range res.Added {
+		fmt.Fprintf(stdout, "%s %-22s %s\n", verb, p.Key, p.Path)
+	}
+	switch {
+	case len(res.Added) == 0:
+		fmt.Fprintf(stdout, "nothing new to add (config: %s)\n", res.Config)
+	case *dry:
+		fmt.Fprintf(stdout, "dry run: nothing written (config: %s)\n", res.Config)
+	default:
+		fmt.Fprintf(stdout, "wrote %s\n", res.Config)
+	}
+	return nil
 }

@@ -551,7 +551,7 @@ func isWithin(root string, path string) bool {
 // copyExtraFile exports one well-known instruction or memory file. Unlike a
 // store walk, it follows a symlink: these names are a fixed allowlist, and
 // keeping CLAUDE.md / AGENTS.md as a link to one shared copy is a common setup
-// (~/.claude-cys/CLAUDE.md -> ~/.claudedefault/CLAUDE.md). The resolved target
+// (~/.claude-work/CLAUDE.md -> ~/.claude-shared/CLAUDE.md). The resolved target
 // still passes the export filters, so a link into a vault or at a credential
 // file is not followed. It reports whether bytes were written.
 func (c *Client) copyExtraFile(source string, dest string) (bool, error) {
@@ -614,11 +614,11 @@ func (c *Client) copyFile(src string, dest string) error {
 // whether it would/has restore the file (false = skipped as identical).
 func (c *Client) restoreFile(src string, dest string, dryRun bool, force bool) (bool, error) {
 	if !force {
-		want, err := os.ReadFile(src)
+		same, err := sameContent(src, dest)
 		if err != nil {
 			return false, err
 		}
-		if existing, err := os.ReadFile(dest); err == nil && bytes.Equal(existing, want) {
+		if same {
 			return false, nil
 		}
 	}
@@ -629,6 +629,44 @@ func (c *Client) restoreFile(src string, dest string, dryRun bool, force bool) (
 		return false, err
 	}
 	return true, nil
+}
+
+// sameContent reports whether dest holds exactly the bytes of src, comparing a
+// block at a time: transcripts and databases run to gigabytes. A missing or
+// unreadable dest is "different"; an unreadable src is an error.
+func sameContent(src string, dest string) (bool, error) {
+	a, err := os.Open(src)
+	if err != nil {
+		return false, err
+	}
+	defer a.Close()
+	b, err := os.Open(dest)
+	if err != nil {
+		return false, nil
+	}
+	defer b.Close()
+	ai, errA := a.Stat()
+	bi, errB := b.Stat()
+	if errA == nil && errB == nil && ai.Size() != bi.Size() {
+		return false, nil
+	}
+	x, y := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		n, errA := io.ReadFull(a, x)
+		m, errB := io.ReadFull(b, y)
+		if !bytes.Equal(x[:n], y[:m]) {
+			return false, nil
+		}
+		if errA == io.EOF || errA == io.ErrUnexpectedEOF {
+			return errB == io.EOF || errB == io.ErrUnexpectedEOF, nil
+		}
+		if errA != nil {
+			return false, errA
+		}
+		if errB != nil {
+			return false, nil
+		}
+	}
 }
 
 func writeManifest(path string, manifest DumpManifest) error {

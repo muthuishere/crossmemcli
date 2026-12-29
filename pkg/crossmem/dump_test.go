@@ -240,7 +240,7 @@ func walkNames(root string, name string) []string {
 	return found
 }
 
-// A symlinked global instruction file (~/.claude-cys/CLAUDE.md -> a shared copy)
+// A symlinked global instruction file (~/.claude-work/CLAUDE.md -> a shared copy)
 // is exported with its target's bytes. A link that resolves into a vault is
 // not followed and leaves no manifest entry. A manifest entry whose file is
 // missing — what 0.1.9/0.1.10 wrote for symlinks — is reported, not fatal.
@@ -248,14 +248,14 @@ func TestExportFollowsInstructionSymlinksSafely(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, "no-codex"))
-	claudeConfig := filepath.Join(home, "claude-cys")
+	claudeConfig := filepath.Join(home, "claude-work")
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeConfig)
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	writeConfigPointingEveryStoreAt(t, configPath, nil)
 	t.Setenv("CROSSMEM_CONFIG", configPath)
 	resetConfigForTest(t)
 
-	shared := filepath.Join(home, "claudedefault", "CLAUDE.md")
+	shared := filepath.Join(home, "claude-shared", "CLAUDE.md")
 	mustWrite(t, shared, "shared global instructions\n")
 	if err := os.MkdirAll(claudeConfig, 0o755); err != nil {
 		t.Fatal(err)

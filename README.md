@@ -45,6 +45,53 @@ crossmem export --format chat --out ~/conversations --since 2026-06-01 --exclude
 
 `--replace` (or `--replace-file`) rewrites names and paths everywhere in the output. Secrets are not detected for you, so review the file before you share it.
 
+## Search
+
+```sh
+crossmem search --global rate limit                                    # every word must match
+crossmem search --global --query "rate limit" --query "oauth refresh"  # several questions, one pass
+```
+
+With `--query`, `--json` prints `[{"query": "...", "hits": [...]}]`; a plain query still prints an array of hits.
+
+## Memory
+
+All crossmem processes together stay within a share of physical RAM: 10% on machines up to 16 GB, 5% above.
+
+- transcripts are read line by line, and tool output is dropped as it is read;
+- one heavy command (search, export, list, load, update) runs at a time per user. The others wait for it, say so on stderr, and stop on Ctrl-C. The lock is released however its holder exits;
+- a line longer than the limit (32 MiB at most, less on small machines) is skipped, and stderr says how many were.
+
+The share is set in the config file, and `crossmem config` shows what is in effect:
+
+```sh
+crossmem config                          # shows the share in effect
+crossmem config set memory.percent 10    # writes {"memory":{"percent":10}} to the config file
+```
+
+Without a setting the share follows the machine; a value you set always wins. 1 to 20 is accepted. An out-of-range value is clamped and a non-number falls back to the default, both with a note on stderr. When processes are configured differently they share the lowest total among those running or waiting as a command starts. `CROSSMEM_MEMORY_BUDGET=500M` lowers it for one process (and so for those sharing with it); it cannot raise it.
+
+| RAM | default | one global search of a 24 GB store |
+|---|---|---|
+| 8 GB | 10% | 28 s. At 5% it took 38 s and skipped 3 lines over 8 MiB |
+| 16 GB | 10% | 24 s; 28 s at 5% |
+| 48 GB | 5% | 22 s; 26 s at 3%, 21 s at 10%, 20 s at 15% |
+
+The 8 and 16 GB rows were simulated with `CROSSMEM_MEMORY_BUDGET` on an 18-core, 48 GB machine, so a real machine with fewer cores will be slower. Above about 3% of 48 GB all 8 workers already run; a higher share only lets more large transcripts be read side by side, and peak memory of one search stayed under 0.5 GB in every run.
+
+### Using the library
+
+The library is bounded by the same gate as the CLI: every call that reads sessions takes it, so clients in your process, other processes and the `crossmem` command run one at a time and share one budget.
+
+```go
+c, err := crossmem.New(crossmem.Options{MemoryPercent: 3, Notice: os.Stderr})
+limit := c.MemoryLimit()                  // Percent, Set, Total bytes, Note
+debug.SetMemoryLimit(c.HeapLimit())       // optional, and yours to decide: it is process-wide
+hits, err := c.Search(ctx, crossmem.SearchOptions{Query: "rate limit"}) // cancel ctx to stop waiting
+```
+
+`MemoryPercent` is clamped to 1 to 20; zero, NaN or a negative value leaves the user's config file, else the default for the machine. The user's file limit still applies when you pass your own `Config`, and the lower value wins. Calls wait for as long as another holds the gate, so give them a context with a deadline. Package-level functions such as `ExportConversations` follow the user's config only and cannot be canceled. A `Notice` or `Debug` writer must not call back into the library: it may be called while the gate is held.
+
 ## As a Go library
 
 ```go
