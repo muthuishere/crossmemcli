@@ -130,7 +130,7 @@ type grokLine struct {
 var grokUserQuery = regexp.MustCompile(`(?s)<user_query>\s*(.*?)\s*</user_query>`)
 
 func (c *Client) grokEvents(session Session, textOnly bool, maxLine int, st *readStats, emit func(event)) {
-	promptTimes := c.grokPromptTimes(filepath.Join(filepath.Dir(session.Path), "rewind_points.jsonl"), maxLine)
+	promptTimes := c.grokPromptTimes(filepath.Join(filepath.Dir(session.Path), "rewind_points.jsonl"), maxLine, st)
 	c.eachFileLine(session.Path, maxLine, st, func(line []byte) {
 		// Tool results carry whole files and base64 screenshots; a text-only
 		// read skips them before decoding.
@@ -209,12 +209,12 @@ func grokUserTexts(raw json.RawMessage) []string {
 }
 
 // grokPromptTimes maps each prompt_index to the time the prompt was sent.
-func (c *Client) grokPromptTimes(path string, maxLine int) map[int]time.Time {
+func (c *Client) grokPromptTimes(path string, maxLine int, st *readStats) map[int]time.Time {
 	times := map[int]time.Time{}
 	if _, err := os.Stat(path); err != nil {
 		return times
 	}
-	c.eachFileLine(path, maxLine, &readStats{}, func(line []byte) {
+	c.eachFileLine(path, maxLine, st, func(line []byte) {
 		var rp struct {
 			PromptIndex *int   `json:"prompt_index"`
 			CreatedAt   string `json:"created_at"`

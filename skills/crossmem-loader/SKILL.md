@@ -37,6 +37,7 @@ crossmem search --json --limit 10 oauth refresh    # machine-readable
 It searches only questions and answers (not tool output) across every agent, shows each turn once, and replaces keys
 and passwords with `[REDACTED]`. Every word must match. Each hit prints a date, folder, snippet and a
 `crossmem load --session <ref>` line: load just the one or two hits that matter, never the whole folder.
+Search keeps a private cache of questions and answers, so a repeat is faster and returns the same hits (`crossmem cache` shows it, `crossmem cache clear` deletes it).
 A global search over a long window can take tens of seconds; narrow with `--since`, `--provider` or a folder.
 
 **Do not start several searches at once.** crossmem runs one heavy command at a time to bound memory, so parallel

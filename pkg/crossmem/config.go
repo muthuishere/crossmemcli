@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 
 	"github.com/muthuishere/crossmemcli/internal/budget"
 )
@@ -57,6 +58,68 @@ type Config struct {
 	Sync SyncConfig `json:"sync,omitempty"`
 	// Memory limits how much RAM all crossmem processes use together.
 	Memory MemoryConfig `json:"memory"`
+	// Cache configures the search cache.
+	Cache CacheConfig `json:"cache"`
+}
+
+// CacheConfig is the "cache" block of the config.
+type CacheConfig struct {
+	// Enabled turns the search cache off when false. Unset means on.
+	Enabled *bool `json:"enabled,omitempty"`
+	// MaxMB bounds its size, 16 to 65536. Zero means 1024.
+	MaxMB int `json:"maxMB,omitempty"`
+	// Note says why a value in the file was not used as written.
+	Note string `json:"note,omitempty"`
+}
+
+const (
+	defaultCacheMB = 1024
+	minCacheMB     = 16
+	maxCacheMB     = 64 << 10
+)
+
+func (c CacheConfig) on() bool { return c.Enabled == nil || *c.Enabled }
+
+func (c CacheConfig) maxBytes() int64 {
+	if c.MaxMB <= 0 {
+		return defaultCacheMB << 20
+	}
+	return int64(min(max(c.MaxMB, minCacheMB), maxCacheMB)) << 20
+}
+
+// stricterCache combines two settings: off wins, and the smaller size.
+func stricterCache(a, b CacheConfig) CacheConfig {
+	if !b.on() {
+		a.Enabled = b.Enabled
+	}
+	if b.MaxMB > 0 && (a.MaxMB <= 0 || b.MaxMB < a.MaxMB) {
+		a.MaxMB = b.MaxMB
+	}
+	if a.Note == "" {
+		a.Note = b.Note
+	}
+	return a
+}
+
+// parseCache never fails. A block it cannot read turns the cache off: the file
+// may have meant to.
+func parseCache(raw json.RawMessage) CacheConfig {
+	if len(raw) == 0 {
+		return CacheConfig{}
+	}
+	var c CacheConfig
+	if err := json.Unmarshal(raw, &c); err != nil {
+		off := false
+		return CacheConfig{Enabled: &off, Note: "config cache block cannot be read; the search cache is off"}
+	}
+	c.Note = ""
+	switch {
+	case c.MaxMB < 0:
+		c.MaxMB, c.Note = 0, fmt.Sprintf("config cache.maxMB is negative; using %d", defaultCacheMB)
+	case c.MaxMB > 0 && c.MaxMB < minCacheMB:
+		c.MaxMB, c.Note = minCacheMB, fmt.Sprintf("config cache.maxMB is too low; using %d", minCacheMB)
+	}
+	return c
 }
 
 // MemoryConfig is the "memory" block of the config.
@@ -74,42 +137,69 @@ type MemoryConfig struct {
 // read from the file is: out of range is clamped (and noted), and something that
 // is not a positive number is refused.
 func SetMemoryPercent(value string) (string, MemoryConfig, error) {
-	path := ConfigPath()
 	memory := parseMemory(json.RawMessage(`{"percent":` + value + `}`))
 	if memory.Percent == 0 {
-		return path, memory, fmt.Errorf("memory.percent %q is not a positive number", value)
+		return ConfigPath(), memory, fmt.Errorf("memory.percent %q is not a positive number", value)
 	}
+	return ConfigPath(), memory, setConfigValue("memory", "percent", memory.Percent)
+}
+
+// SetCache writes cache.enabled ("true" or "false") or cache.maxMB to the
+// config file, keeping every other key, and returns what was stored.
+func SetCache(key, value string) (string, CacheConfig, error) {
+	path := ConfigPath()
+	switch key {
+	case "enabled":
+		on, err := strconv.ParseBool(value)
+		if err != nil {
+			return path, CacheConfig{}, fmt.Errorf("cache.enabled %q is not true or false", value)
+		}
+		return path, CacheConfig{Enabled: &on}, setConfigValue("cache", key, on)
+	case "maxMB":
+		n, err := strconv.Atoi(value)
+		if err != nil || n <= 0 {
+			return path, CacheConfig{}, fmt.Errorf("cache.maxMB %q is not a positive whole number", value)
+		}
+		stored := parseCache(json.RawMessage(`{"maxMB":` + strconv.Itoa(n) + `}`))
+		return path, stored, setConfigValue("cache", key, stored.MaxMB)
+	}
+	return path, CacheConfig{}, fmt.Errorf("unknown setting cache.%s (want enabled or maxMB)", key)
+}
+
+// setConfigValue writes one key of one block of the config file.
+func setConfigValue(section, key string, value any) error {
+	path := ConfigPath()
 	doc := map[string]json.RawMessage{}
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(data, &doc); err != nil {
-			return path, memory, fmt.Errorf("%s is not valid JSON, so it was left alone: %w", path, err)
+			return fmt.Errorf("%s is not valid JSON, so it was left alone: %w", path, err)
 		}
 	case !os.IsNotExist(err):
-		return path, memory, err
+		return err
 	}
 	block := map[string]any{}
-	_ = json.Unmarshal(doc["memory"], &block) // a block of the wrong shape is replaced
+	_ = json.Unmarshal(doc[section], &block) // a block of the wrong shape is replaced
 	if block == nil {
 		block = map[string]any{}
 	}
-	block["percent"] = memory.Percent
-	if doc["memory"], err = json.Marshal(block); err != nil {
-		return path, memory, err
+	block[key] = value
+	if doc[section], err = json.Marshal(block); err != nil {
+		return err
 	}
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return path, memory, err
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return path, memory, err
+		return err
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(out, '\n'), 0o644); err != nil {
-		return path, memory, err
+		return err
 	}
-	return path, memory, os.Rename(tmp, path)
+	return os.Rename(tmp, path)
 }
 
 // checkPercent brings a percent from code into range. NaN and values that are
@@ -207,6 +297,7 @@ type configFile struct {
 	DumpDir     string              `json:"dumpDir"`
 	Sync        SyncConfig          `json:"sync"`
 	Memory      json.RawMessage     `json:"memory"`
+	Cache       json.RawMessage     `json:"cache"`
 }
 
 type pathList []string
@@ -257,6 +348,7 @@ func LoadConfig() (Config, error) {
 	config.DumpDir = file.DumpDir
 	config.Sync = file.Sync
 	config.Memory = parseMemory(file.Memory)
+	config.Cache = parseCache(file.Cache)
 	if err := config.validate(); err != nil {
 		return config, fmt.Errorf("%s: %w", path, err)
 	}
@@ -389,7 +481,8 @@ const configTemplate = `{
     "'defaults' sets what happens with no flags: mode is 'summary' or 'full', limit is a session count.",
     "'dumpDir' sets where 'crossmem export' writes and 'crossmem sync' pushes from (default ~/.assets/convdump).",
     "'sync.remote' is the rclone destination for 'crossmem sync', e.g. 'hetzbox:companydata/convdump'.",
-    "'memory.percent' is the share of RAM all crossmem processes use together, 1 to 20 (unset: 10 up to 16 GB of RAM, 5 above)."
+    "'memory.percent' is the share of RAM all crossmem processes use together, 1 to 20 (unset: 10 up to 16 GB of RAM, 5 above).",
+    "'cache.enabled' false turns the search cache off; 'cache.maxMB' bounds its size (default 1024)."
   ],
   "defaults": {
     "mode": "summary"
@@ -402,7 +495,8 @@ const configTemplate = `{
   "sync": {
     "remote": ""
   },
-  "memory": {}
+  "memory": {},
+  "cache": {}
 }
 `
 

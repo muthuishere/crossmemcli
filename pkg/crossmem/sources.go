@@ -107,6 +107,8 @@ func (c *Client) eachFileLine(path string, maxLine int, st *readStats, fn func(l
 	}
 	defer file.Close()
 	skipped, err := eachLine(file, maxLine, func(line []byte) {
+		// Two more for the line ending eachLine trims and counts.
+		raise(&st.longest, len(line)+2)
 		if c.canceled() == nil {
 			fn(line)
 		}

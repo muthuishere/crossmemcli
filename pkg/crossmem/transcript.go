@@ -38,6 +38,7 @@ func (c *Client) eachQA(session Session, mode turnMode, plan budget.Plan, st *re
 	c.eachEvent(session, mode == turnSlim, plan.MaxLine, st, turns.add)
 	turns.flush()
 	st.cutTurns.Add(int64(turns.cut))
+	raise(&st.largest, turns.largest)
 }
 
 // sessionEvents returns every event of one session, for Transcript and previews.
@@ -332,6 +333,7 @@ type turnBuilder struct {
 	size     int
 	over     bool
 	cut      int
+	largest  int
 }
 
 func newTurnBuilder(session Session, mode turnMode, maxBytes int, emit func(QARecord)) *turnBuilder {
@@ -353,6 +355,7 @@ func (b *turnBuilder) flush() {
 	if b.over {
 		b.cut++
 	}
+	b.largest = max(b.largest, b.size)
 	b.current, b.messaged, b.size, b.over = nil, false, 0, false
 	b.answer.Reset()
 }

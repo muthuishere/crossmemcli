@@ -61,6 +61,22 @@ crossmem search --global --query "rate limit" --query "oauth refresh"  # several
 
 With `--query`, `--json` prints `[{"query": "...", "hits": [...]}]`; a plain query still prints an array of hits.
 
+## Search cache
+
+A search keeps each session's questions and answers, so the next one reads only what changed. It never changes what a search returns.
+
+```sh
+crossmem cache                                 # where it is, how large
+crossmem cache clear                           # delete it
+crossmem search --no-cache "rate limit"        # one search without it
+crossmem config set cache.enabled false        # always without it
+crossmem config set cache.maxMB 512            # bound its size (default 1024)
+```
+
+It holds conversation text, in files only you can read (0600 in a 0700 folder under your user cache folder), and is never exported or synced. A session in which search would hide a key, token or password is not stored and is read again each time. Text those patterns do not recognise is stored as it is. See [ADR 5](docs/adr/5-search-cache.md).
+
+In the library: `Options.NoCache`, `SearchOptions.NoCache`, `Client.CacheInfo()`, `Client.ClearCache(ctx)`.
+
 ## Memory
 
 All crossmem processes together stay within a share of physical RAM: 10% on machines up to 16 GB, 5% above.
