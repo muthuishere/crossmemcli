@@ -15,6 +15,7 @@ no tokens.
 crossmem export .                              # this folder → .crossmem/qa.jsonl
 crossmem export --out ~/conversations          # whole machine
 crossmem export --provider claude --json
+crossmem export --slim --incremental --out ~/qa  # daily sync: what changed since the last run
 crossmem export . --format chat                # training pairs → .crossmem/train.jsonl
 crossmem export --format chat --out ~/conversations --since 2026-06-01 --until 2026-11-30 --exclude '^Reply with exactly' --min-chars 20
 crossmem export . --format chat --replace 'jane doe|jane=>USER' --replace-file rules.txt

@@ -44,6 +44,10 @@ type Session struct {
 	Parent string `json:"parent,omitempty"`
 	// Children are the Refs of subagent sessions this session spawned.
 	Children []string `json:"children,omitempty"`
+
+	// created is when the session started, where the store records it: the
+	// stable time for turns the store does not timestamp.
+	created time.Time
 }
 
 // ListOptions selects and shapes the sessions List returns.

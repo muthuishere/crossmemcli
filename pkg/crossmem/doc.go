@@ -1,6 +1,6 @@
 // Package crossmem reads the local session stores of agent tools — Claude
-// Code, Codex, Devin, Copilot (VS Code and CLI), Antigravity (agy), and OpenCode — so one agent
-// can see what another did in a folder.
+// Code, Codex, Devin, Copilot (VS Code and CLI), Antigravity (agy), OpenCode, Grok, Kimi Code
+// and the Gemini CLI — so one agent can see what another did in a folder.
 //
 // Construct a Client and ask it for sessions:
 //
@@ -9,6 +9,9 @@
 //	tr, err := c.Transcript(ctx, sessions[0].Ref) // typed events
 //	md, err := c.Load(ctx, sessions[0].Ref, crossmem.LoadFull)
 //	rules, err := c.Guardrails(root)
+//
+// Client.Export, Client.Import and Client.ExportPairs do what `crossmem export`
+// and `crossmem import` do.
 //
 // A Client holds its own config, current-session ids, and debug writer, so
 // several can run in one process. Every read is read-only; credential files,

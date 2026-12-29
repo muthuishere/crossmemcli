@@ -45,7 +45,7 @@ crossmem list --provider claude --limit 20
 crossmem list /path/to/repo --json</code></pre>
   <table>
     <tr><th>Flag</th><th>Meaning</th></tr>
-    <tr><td><code>--provider &lt;name&gt;</code></td><td><code>agy</code>, <code>claude</code>, <code>codex</code>, <code>copilot</code>, <code>copilot-cli</code>, <code>devin</code>, <code>opencode</code>, or <code>all</code> (default)</td></tr>
+    <tr><td><code>--provider &lt;name&gt;</code></td><td><code>agy</code>, <code>claude</code>, <code>codex</code>, <code>copilot</code>, <code>copilot-cli</code>, <code>devin</code>, <code>gemini</code>, <code>grok</code>, <code>karya</code>, <code>kimi</code>, <code>opencode</code>, or <code>all</code> (default)</td></tr>
     <tr><td><code>--folder &lt;path&gt;</code></td><td>only sessions whose working directory is this folder</td></tr>
     <tr><td><code>--limit &lt;n&gt;</code></td><td>maximum sessions to print (default 50)</td></tr>
     <tr><td><code>--include-current</code></td><td>also show the session this process is running inside</td></tr>
@@ -108,11 +108,15 @@ crossmem update /path/to/repo --provider claude --limit 5 --full</code></pre>
 <pre><code>crossmem export .                    # this folder → .crossmem/qa.jsonl
 crossmem export --out ~/conversations # whole machine
 crossmem export --provider claude --json
+crossmem export --slim --incremental --out ~/qa  # daily sync, questions and answers only
+crossmem export --since 7d --out ~/this-week
 crossmem export --format chat --out ~/conversations --since 2026-06-01 --exclude '^Reply with exactly' --min-chars 20</code></pre>
   <table>
     <tr><th>Flag</th><th>What it does</th></tr>
     <tr><td><code>--format qa|chat</code></td><td><code>qa</code> (default) writes <code>qa.jsonl</code>; <code>chat</code> writes <code>train.jsonl</code> and skips pairs with no question or no answer</td></tr>
-    <tr><td><code>--since</code>, <code>--until</code></td><td>keep pairs in this date range, <code>YYYY-MM-DD</code>, both days included, in UTC</td></tr>
+    <tr><td><code>--since</code>, <code>--until</code></td><td>keep pairs in this date range, <code>YYYY-MM-DD</code>, both days included, in UTC. <code>--since</code> also takes an RFC 3339 time or an age like <code>24h</code> or <code>7d</code></td></tr>
+    <tr><td><code>--slim</code></td><td>question, answer, folder and time only; tool output is not read</td></tr>
+    <tr><td><code>--incremental</code></td><td>export the sessions active since the last successful run and merge them into <code>qa.jsonl</code>, keeping what is already there. The sync point is <code>export-state.json</code> in <code>--out</code>; with it, <code>--since</code> says where to resume from</td></tr>
     <tr><td><code>--exclude &lt;regex&gt;</code></td><td>drop pairs whose question or answer matches; repeatable</td></tr>
     <tr><td><code>--min-chars &lt;number&gt;</code></td><td>drop pairs whose answer is shorter</td></tr>
     <tr><td><code>--replace &lt;FROM=&gt;TO&gt;</code></td><td>rewrite text matching the case-insensitive regex <code>FROM</code>, before the filters; repeatable. <a href={base + "/export#replace"}>Rules and escaping</a></td></tr>

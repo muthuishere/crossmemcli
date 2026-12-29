@@ -136,7 +136,7 @@ func (c *Client) searchMany(opts SearchOptions, queries []string) ([]QueryHits, 
 	plan, st := c.plan(), &readStats{}
 	c.forEachSession(sessions, plan.Workers, plan.InFlight, func(index int, session Session) {
 		turn := 0
-		c.eachQA(session, true, plan, st, func(qa QARecord) {
+		c.eachQA(session, turnLite, plan, st, func(qa QARecord) {
 			turn++
 			q, a := strings.ToLower(qa.Q), strings.ToLower(qa.A)
 			var key turnHash

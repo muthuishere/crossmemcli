@@ -21,6 +21,7 @@ func (c *Client) listSessions(opts ListOptions) ([]Session, error) {
 	if opts.Provider == "" {
 		opts.Provider = "all"
 	}
+	opts.Provider = canonicalProvider(opts.Provider)
 	if opts.Limit <= 0 {
 		opts.Limit = 50
 	}
@@ -50,7 +51,7 @@ func (c *Client) listSessions(opts ListOptions) ([]Session, error) {
 		if err == nil {
 			sessions = append(sessions, devin...)
 		} else {
-			c.log.debugf("list devin err=%q", err)
+			c.listFailed("devin", err)
 		}
 	}
 	if opts.Provider == "all" || opts.Provider == "opencode" {
@@ -58,7 +59,7 @@ func (c *Client) listSessions(opts ListOptions) ([]Session, error) {
 		if err == nil {
 			sessions = append(sessions, opencode...)
 		} else {
-			c.log.debugf("list opencode err=%q", err)
+			c.listFailed("opencode", err)
 		}
 	}
 	if opts.Provider == "all" || opts.Provider == "agy" {
@@ -66,7 +67,7 @@ func (c *Client) listSessions(opts ListOptions) ([]Session, error) {
 		if err == nil {
 			sessions = append(sessions, agy...)
 		} else {
-			c.log.debugf("list agy err=%q", err)
+			c.listFailed("agy", err)
 		}
 	}
 	if opts.Provider == "all" || opts.Provider == "copilot-cli" {
@@ -74,7 +75,19 @@ func (c *Client) listSessions(opts ListOptions) ([]Session, error) {
 		if err == nil {
 			sessions = append(sessions, copilotCLI...)
 		} else {
-			c.log.debugf("list copilot-cli err=%q", err)
+			c.listFailed("copilot-cli", err)
+		}
+	}
+
+	for _, src := range sessionSources {
+		if opts.Provider != "all" && opts.Provider != src.provider {
+			continue
+		}
+		found, err := src.list(c, queryLimit, folders)
+		if err == nil {
+			sessions = append(sessions, found...)
+		} else {
+			c.listFailed(src.provider, err)
 		}
 	}
 
@@ -87,7 +100,7 @@ func (c *Client) listSessions(opts ListOptions) ([]Session, error) {
 			return nil, cerr
 		}
 		if err != nil {
-			c.log.debugf("list jsonl root=%q provider=%s err=%q", root.Path, root.Provider, err)
+			c.listFailed(root.Provider, err)
 			continue
 		}
 		if len(folders) > 0 {
@@ -115,6 +128,15 @@ func (c *Client) listSessions(opts ListOptions) ([]Session, error) {
 		sessions[i].Ago = relativeAgo(sessions[i].Modified)
 	}
 	return sessions, nil
+}
+
+// listFailed records a store that could not be listed. Listing goes on without
+// it; an incremental export must not count that as synced.
+func (c *Client) listFailed(provider string, err error) {
+	c.log.debugf("list %s err=%q", provider, err)
+	if c.listErrors != nil {
+		c.listErrors.Add(1)
+	}
 }
 
 func filterByCWD(sessions []Session, folders []string) []Session {

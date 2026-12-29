@@ -105,7 +105,8 @@ const searchHelpText = `Usage: crossmem search [options] <words>
        crossmem search [options] --query "<words>" --query "<words>" ...
 
 Find past questions and answers by words, across every agent's sessions
-(Claude, Codex, Devin, Copilot, OpenCode, agy). Only questions and answers are
+(Claude, Codex, Devin, Copilot, OpenCode, agy,
+Grok, Kimi, Gemini). Only questions and answers are
 searched, not tool output, so it is fast. Every word must appear in the turn.
 
 Default scope is the current folder (and its git worktrees). Pass --global to
@@ -125,7 +126,7 @@ tool are shown once. Keys, tokens and passwords are replaced by [REDACTED].
 Options:
   --global                                search every folder, not just this one
   --folder <path>                         search sessions for this folder
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
+  --provider <name>                       agy (antigravity), claude, codex, copilot, copilot-cli, devin, gemini, grok, karya, kimi, opencode, or all (default: all)
   --since <duration>                      only sessions modified within e.g. 30d, 12h (default: all time)
   --limit <number>                        maximum hits, per query (default: 20)
   --query <words>                         one query; repeatable
@@ -156,7 +157,7 @@ your own live session just hands you back the context you already have. Pass
 --include-current to see it.
 
 Options:
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
+  --provider <name>                       agy (antigravity), claude, codex, copilot, copilot-cli, devin, gemini, grok, karya, kimi, opencode, or all (default: all)
   --folder <path>                         only show sessions whose working directory is this folder
   --limit <number>                        maximum sessions to print (default: 50)
   --include-current                       also show the session this process is running inside
@@ -180,7 +181,7 @@ history and references active repo instruction files; the consuming agent decide
 to summarize or request more context.
 
 Options:
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
+  --provider <name>                       agy (antigravity), claude, codex, copilot, copilot-cli, devin, gemini, grok, karya, kimi, opencode, or all (default: all)
   --limit <number>                        maximum sessions to include (default: 10)
   --mode <summary|full>                   excerpt size (default: defaults.mode from config, else summary)
   --full                                  shorthand for --mode full
@@ -214,7 +215,7 @@ Files:
   sources.json                            discovered store and instruction metadata
 
 Options:
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
+  --provider <name>                       agy (antigravity), claude, codex, copilot, copilot-cli, devin, gemini, grok, karya, kimi, opencode, or all (default: all)
   --limit <number>                        maximum sessions to include (default: 10)
   --mode <summary|full>                   excerpt size (default: defaults.mode from config, else summary)
   --full                                  shorthand for --mode full
@@ -256,10 +257,16 @@ rewritten.
 
 Options:
   --out <dir>                             output directory (default: <folder>/.crossmem, else dumpDir / ~/.assets/convdump)
-  --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
+  --provider <name>                       agy (antigravity), claude, codex, copilot, copilot-cli, devin, gemini, grok, karya, kimi, opencode, or all (default: all)
   --limit <number>                        max sessions (default: all)
   --format <qa|chat>                      qa writes qa.jsonl, chat writes train.jsonl (default: qa)
-  --since <YYYY-MM-DD>                    keep pairs from this day on (UTC)
+  --slim                                  question, answer, folder and time only: no messages, and
+                                          tool output and thinking are not read from the stores
+  --since <time>                          keep pairs from a YYYY-MM-DD day (UTC), an RFC 3339 time,
+                                          or an age (24h, 7d) on
+  --incremental                           export only sessions active since the last successful run
+                                          (<out>/export-state.json) and merge them into qa.jsonl;
+                                          --since then says where to resume from
   --until <YYYY-MM-DD>                    keep pairs up to and including this day (UTC)
   --exclude <regex>                       drop pairs whose question or answer matches; repeatable
   --min-chars <number>                    drop pairs whose answer is shorter
@@ -273,6 +280,8 @@ Examples:
   crossmem export .
   crossmem export --out ~/conversations
   crossmem export --provider claude --json
+  crossmem export --slim --incremental --out ~/qa
+  crossmem export --since 24h --out ~/today
   crossmem export --format chat --since 2026-01-01 --exclude '^Reply with exactly' --min-chars 20
   crossmem export --replace 'jane doe|jane=>USER' --replace '/(Users|home)/[^/\s"]+=>/$1/USER'
   crossmem export --format chat --replace-file rules.txt
@@ -596,6 +605,22 @@ func (r *repeatedFlag) Set(value string) error {
 	return nil
 }
 
+// waitersReserve is what twenty commands waiting for the gate hold between
+// them, about 17 MB each.
+const waitersReserve = 340 << 20
+
+// leaveRoomForWaiters collects harder during a full export on a small budget.
+// It carries whole turns with their tool output, and with the usual settings
+// could leave too little for the commands queued behind it. It costs a little
+// time and drops no more text.
+func leaveRoomForWaiters(total int64) {
+	if total >= 2<<30 {
+		return
+	}
+	debug.SetMemoryLimit(max((total-waitersReserve)/2, 64<<20))
+	debug.SetGCPercent(100)
+}
+
 func runExport(args []string, stdout io.Writer, stderr io.Writer) error {
 	if isHelpRequest(args) {
 		_, _ = fmt.Fprint(stdout, exportHelpText)
@@ -609,7 +634,9 @@ func runExport(args []string, stdout io.Writer, stderr io.Writer) error {
 	jsonOut := fs.Bool("json", false, "print the result as JSON")
 	limit := fs.Int("limit", 0, "max sessions")
 	format := fs.String("format", crossmem.ExportFormatQA, "qa or chat")
-	since := fs.String("since", "", "first day to keep, YYYY-MM-DD")
+	since := fs.String("since", "", "keep pairs from this day, time or age on")
+	slim := fs.Bool("slim", false, "no messages")
+	incremental := fs.Bool("incremental", false, "merge what changed since the last run")
 	until := fs.String("until", "", "last day to keep, YYYY-MM-DD")
 	minChars := fs.Int("min-chars", 0, "shortest answer to keep")
 	var exclude repeatedFlag
@@ -628,18 +655,23 @@ func runExport(args []string, stdout io.Writer, stderr io.Writer) error {
 	if positional == "" && fs.NArg() > 0 {
 		positional = fs.Arg(0)
 	}
+	if !*slim {
+		leaveRoomForWaiters(crossmem.MemoryLimits().Total)
+	}
 	sp := startSpinner(os.Stderr, "Exporting conversations…")
 	conv, err := crossmem.ExportConversations(crossmem.ConvExportOptions{
-		Out:      *out,
-		Provider: *provider,
-		CWD:      positional,
-		Limit:    *limit,
-		Format:   *format,
-		Since:    *since,
-		Until:    *until,
-		Exclude:  exclude,
-		MinChars: *minChars,
-		Replace:  replace,
+		Slim:        *slim,
+		Incremental: *incremental,
+		Out:         *out,
+		Provider:    *provider,
+		CWD:         positional,
+		Limit:       *limit,
+		Format:      *format,
+		Since:       *since,
+		Until:       *until,
+		Exclude:     exclude,
+		MinChars:    *minChars,
+		Replace:     replace,
 	})
 	sp.Stop()
 	if err != nil {
@@ -654,6 +686,10 @@ func runExport(args []string, stdout io.Writer, stderr io.Writer) error {
 	}
 	if *jsonOut {
 		return writeJSON(stdout, conv)
+	}
+	if conv.Added != nil {
+		fmt.Fprintf(stdout, "Exported %d sessions, %d Q&A pairs, %d new, to %s\n", conv.Sessions, conv.QAPairs, *conv.Added, conv.QAFile)
+		return nil
 	}
 	fmt.Fprintf(stdout, "Exported %d sessions, %d Q&A pairs to %s\n", conv.Sessions, conv.QAPairs, conv.QAFile)
 	return nil

@@ -74,7 +74,18 @@ type convFilter struct {
 }
 
 func newConvFilter(opts ConvExportOptions) (convFilter, error) {
-	f := convFilter{since: opts.Since, until: opts.Until, minChars: opts.MinChars}
+	f := convFilter{until: opts.Until, minChars: opts.MinChars}
+	if opts.Since != "" {
+		at, day, err := parseSince(opts.Since, time.Now())
+		if err != nil {
+			return f, err
+		}
+		// Pair times are RFC 3339 in UTC, so both forms compare as strings.
+		f.since = at.UTC().Format(time.RFC3339)
+		if day {
+			f.since = opts.Since
+		}
+	}
 	switch opts.Format {
 	case "", ExportFormatQA:
 	case ExportFormatChat:
@@ -82,7 +93,7 @@ func newConvFilter(opts ConvExportOptions) (convFilter, error) {
 	default:
 		return f, fmt.Errorf("unknown export format %q (want %s or %s)", opts.Format, ExportFormatQA, ExportFormatChat)
 	}
-	for _, d := range []struct{ name, value string }{{"since", opts.Since}, {"until", opts.Until}} {
+	for _, d := range []struct{ name, value string }{{"until", opts.Until}} {
 		if d.value == "" {
 			continue
 		}
@@ -90,7 +101,7 @@ func newConvFilter(opts ConvExportOptions) (convFilter, error) {
 			return f, fmt.Errorf("invalid %s date %q (want YYYY-MM-DD)", d.name, d.value)
 		}
 	}
-	if f.since != "" && f.until != "" && f.since > f.until {
+	if f.since != "" && f.until != "" && f.since[:len(exportDateLayout)] > f.until {
 		return f, fmt.Errorf("since date %s is after until date %s", f.since, f.until)
 	}
 	if f.minChars < 0 {
@@ -128,7 +139,7 @@ func (f convFilter) check(pair QARecord) dropReason {
 	if len(day) > len(exportDateLayout) {
 		day = day[:len(exportDateLayout)]
 	}
-	if f.since != "" && day < f.since {
+	if f.since != "" && (len(f.since) > len(exportDateLayout) && pair.Time < f.since || day < f.since[:len(exportDateLayout)]) {
 		return dropSince
 	}
 	if f.until != "" && day > f.until {

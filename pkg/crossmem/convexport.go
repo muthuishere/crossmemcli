@@ -10,6 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/muthuishere/crossmemcli/internal/budget"
 )
 
 const (
@@ -45,9 +49,20 @@ type ConvExportOptions struct {
 	Limit    int
 	// Format is ExportFormatQA (the default when empty) or ExportFormatChat.
 	Format string
-	// Since and Until bound the pair's time, as inclusive YYYY-MM-DD days in UTC.
+	// Since keeps pairs from this point on: a YYYY-MM-DD day (inclusive, UTC),
+	// an RFC 3339 time, or an age before now such as 36h, 7d or 2w. With
+	// Incremental it says instead where to resume from: sessions active since
+	// then are exported whole.
 	Since string
+	// Until bounds the pair's time, as an inclusive YYYY-MM-DD day in UTC.
 	Until string
+	// Slim writes question, answer, folder and time only, with no messages, and
+	// leaves tool output and thinking unread where the store allows.
+	Slim bool
+	// Incremental exports the sessions active since the last successful run,
+	// recorded in <Out>/export-state.json, and merges them into the qa.jsonl
+	// already there.
+	Incremental bool
 	// Exclude drops a pair when any of these regular expressions matches its
 	// question or its answer.
 	Exclude []string
@@ -69,19 +84,23 @@ type ConvExportResult struct {
 
 	Dropped  *ConvExportDropped `json:"dropped,omitempty"`
 	Replaced []ConvReplaceCount `json:"replaced,omitempty"`
+
+	// Since is where an incremental run resumed from, and Added how many pairs
+	// were new to the file.
+	Since string `json:"since,omitempty"`
+	Added *int   `json:"added,omitempty"`
 }
 
 // exportConversations writes one qa.jsonl (or train.jsonl) of Q&A across
 // sessions. Workers stream transcripts within the memory budget and write each
-// pair as it completes, to a temp file that is renamed into place.
+// pair as it completes, to a temp file that is renamed (or, for an incremental
+// run, merged) into place.
 func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, error) {
-	if opts.Provider == "" {
-		opts.Provider = "all"
-	}
-	filter, err := newConvFilter(opts)
+	run, err := c.newExportRun(opts)
 	if err != nil {
 		return ConvExportResult{}, err
 	}
+	opts = run.opts
 	out := opts.Out
 	if out == "" && opts.CWD != "" {
 		if abs, err := filepath.Abs(opts.CWD); err == nil {
@@ -96,110 +115,191 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 		return ConvExportResult{}, err
 	}
 
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = allSessionsLimit
+	// The sync point is read and advanced while the gate is held, so two runs
+	// cannot interleave.
+	started := time.Now()
+	var since time.Time
+	if opts.Incremental {
+		if since, err = resumePoint(out, opts.Since, started); err != nil {
+			return ConvExportResult{}, err
+		}
 	}
-	sessions, err := c.listSessions(ListOptions{
-		Provider:       opts.Provider,
-		CWD:            opts.CWD,
-		Limit:          limit,
-		IncludeCurrent: true,
-	})
+	sessions, err := run.list(since)
 	if err != nil {
 		return ConvExportResult{}, err
 	}
 
-	qaPath := filepath.Join(out, filter.fileName())
+	qaPath := filepath.Join(out, run.filter.fileName())
 	tmpPath := qaPath + ".tmp"
 	_ = os.Remove(tmpPath)
 	file, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return ConvExportResult{}, err
 	}
+	// Gone already when it was renamed into place.
+	defer os.Remove(tmpPath)
+	defer file.Close()
 
 	writer := bufio.NewWriterSize(file, writeBufSize)
-	var (
-		mu       sync.Mutex // guards everything below, and the writer
-		writeErr error
-		pairs    int
-		dropped  ConvExportDropped
-		replaced = make([]int, len(filter.replace))
-	)
-	plan, st := c.plan(), &readStats{}
-	// The chat format writes only questions and answers. With --replace rules
-	// the rest is still read, so the replacement counts cover it.
-	lite := filter.chat && len(filter.replace) == 0
-	c.forEachSession(sessions, plan.Workers, plan.InFlight, func(_ int, session Session) {
-		c.eachQA(session, lite, plan, st, func(pair QARecord) {
-			counts := filter.rewrite(&pair)
-			reason := filter.check(pair)
-			var line []byte
-			if reason == keepPair {
-				var err error
-				if line, err = marshalLine(filter.record(pair)); err != nil {
-					return
-				}
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if reason != keepPair {
-				dropped.add(reason)
-				return
-			}
-			for i, n := range counts {
-				replaced[i] += n
-			}
-			pairs++
-			if writeErr == nil {
-				_, writeErr = writer.Write(line)
-			}
-		})
+	var writeErr error
+	run.each(sessions, func(pair QARecord) {
+		line, err := marshalLine(run.filter.record(pair))
+		if err != nil {
+			return
+		}
+		run.pairs++
+		if writeErr == nil {
+			_, writeErr = writer.Write(line)
+		}
 	})
 	if err := c.canceled(); err != nil {
-		_ = file.Close()
-		_ = os.Remove(tmpPath)
 		return ConvExportResult{}, err
 	}
-	c.report(st, plan.MaxLine, plan.MaxTurn)
-
 	if writeErr != nil {
-		_ = file.Close()
-		_ = os.Remove(tmpPath)
 		return ConvExportResult{}, writeErr
 	}
 	if err := writer.Flush(); err != nil {
-		_ = file.Close()
-		_ = os.Remove(tmpPath)
 		return ConvExportResult{}, err
 	}
 	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		_ = os.Remove(tmpPath)
 		return ConvExportResult{}, err
 	}
 	if err := file.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return ConvExportResult{}, err
-	}
-	if err := os.Rename(tmpPath, qaPath); err != nil {
-		_ = os.Remove(tmpPath)
 		return ConvExportResult{}, err
 	}
 
-	result := ConvExportResult{
-		Out:      out,
-		Sessions: len(sessions),
-		QAPairs:  pairs,
-		QAFile:   qaPath,
-	}
-	if filter.active() {
-		result.Dropped = &dropped
-	}
-	for i, n := range replaced {
-		result.Replaced = append(result.Replaced, ConvReplaceCount{Rule: opts.Replace[i], Count: n})
+	result := run.result()
+	result.Out, result.QAFile, result.Sessions = out, qaPath, len(sessions)
+	if opts.Incremental {
+		added, err := c.mergeExport(tmpPath, qaPath, sessions, len(run.filter.replace) > 0)
+		if err != nil {
+			return ConvExportResult{}, err
+		}
+		result.Added = &added
+		if !since.IsZero() {
+			result.Since = since.UTC().Format(time.RFC3339)
+		}
+		// A session that was not read must be picked up next time.
+		if failed := run.st.unreadable.Load() + run.listErrors.Load(); failed > 0 {
+			c.notice("some sessions could not be read; the sync point was not advanced")
+		} else if err := writeExportState(out, started); err != nil {
+			return ConvExportResult{}, err
+		}
+	} else if err := os.Rename(tmpPath, qaPath); err != nil {
+		return ConvExportResult{}, err
 	}
 	return result, nil
+}
+
+// exportRun is what writing an export to a file and streaming it to a callback
+// share.
+type exportRun struct {
+	c          *Client
+	opts       ConvExportOptions
+	filter     convFilter
+	plan       budget.Plan
+	st         *readStats
+	listErrors *atomic.Int64
+
+	pairs    int
+	dropped  ConvExportDropped
+	replaced []int
+}
+
+func (c *Client) newExportRun(opts ConvExportOptions) (*exportRun, error) {
+	if opts.Provider == "" {
+		opts.Provider = "all"
+	}
+	filtered := opts
+	if opts.Incremental {
+		// Since moves the resume point; it does not filter pairs.
+		filtered.Since = ""
+		switch {
+		case opts.Format == ExportFormatChat:
+			return nil, fmt.Errorf("incremental export needs the qa format")
+		case opts.Limit > 0 || opts.Until != "":
+			return nil, fmt.Errorf("incremental export cannot take a limit or an until date: the sessions left out would never be exported")
+		}
+	}
+	filter, err := newConvFilter(filtered)
+	if err != nil {
+		return nil, err
+	}
+	return &exportRun{
+		c: c, opts: opts, filter: filter, plan: c.plan(), st: &readStats{},
+		listErrors: &atomic.Int64{}, replaced: make([]int, len(filter.replace)),
+	}, nil
+}
+
+// list returns the sessions to export: those active since, when it is set.
+func (r *exportRun) list(since time.Time) ([]Session, error) {
+	limit := r.opts.Limit
+	if limit <= 0 {
+		limit = allSessionsLimit
+	}
+	c := *r.c
+	c.listErrors = r.listErrors
+	sessions, err := c.listSessions(ListOptions{
+		Provider:       r.opts.Provider,
+		CWD:            r.opts.CWD,
+		Limit:          limit,
+		IncludeCurrent: true,
+	})
+	if err != nil || since.IsZero() {
+		return sessions, err
+	}
+	kept := sessions[:0]
+	for _, s := range sessions {
+		if !s.Modified.Before(since) {
+			kept = append(kept, s)
+		}
+	}
+	return kept, nil
+}
+
+// each reads the sessions and calls keep, one call at a time, with every pair
+// that passes the filters.
+func (r *exportRun) each(sessions []Session, keep func(QARecord)) {
+	var mu sync.Mutex // guards the counts, and keep
+	// The chat format writes only questions and answers. With --replace rules
+	// the rest is still read, so the replacement counts cover it.
+	mode := turnFull
+	switch {
+	case r.opts.Slim:
+		mode = turnSlim
+	case r.filter.chat && len(r.filter.replace) == 0:
+		mode = turnLite
+	}
+	r.c.forEachSession(sessions, r.plan.Workers, r.plan.InFlight, func(_ int, session Session) {
+		r.c.eachQA(session, mode, r.plan, r.st, func(pair QARecord) {
+			counts := r.filter.rewrite(&pair)
+			reason := r.filter.check(pair)
+			mu.Lock()
+			defer mu.Unlock()
+			if reason != keepPair {
+				r.dropped.add(reason)
+				return
+			}
+			for i, n := range counts {
+				r.replaced[i] += n
+			}
+			keep(pair)
+		})
+	})
+	if r.c.canceled() == nil {
+		r.c.report(r.st, r.plan.MaxLine, r.plan.MaxTurn)
+	}
+}
+
+func (r *exportRun) result() ConvExportResult {
+	result := ConvExportResult{QAPairs: r.pairs}
+	if r.filter.active() {
+		result.Dropped = &r.dropped
+	}
+	for i, n := range r.replaced {
+		result.Replaced = append(result.Replaced, ConvReplaceCount{Rule: r.opts.Replace[i], Count: n})
+	}
+	return result
 }
 
 // ConvImportOptions configures ImportConversations.
@@ -268,14 +368,14 @@ func (c *Client) importConversations(opts ConvImportOptions) (ConvImportResult, 
 		return ConvImportResult{}, err
 	}
 	if opts.Merge {
-		added, err := mergeQAFile(src, dest)
+		added, err := mergeQAFile(src, dest, c.canceled)
 		if err != nil {
 			return ConvImportResult{}, err
 		}
 		result.Added = added
 		return result, nil
 	}
-	if err := atomicCopy(src, dest); err != nil {
+	if err := atomicCopy(src, dest, c.canceled); err != nil {
 		return ConvImportResult{}, err
 	}
 	result.Added = pairs
@@ -398,7 +498,7 @@ func countNewQALines(src, dest string) (int, error) {
 	return added, scanner.Err()
 }
 
-func mergeQAFile(src, dest string) (int, error) {
+func mergeQAFile(src, dest string, stopped func() error) (int, error) {
 	existing, err := loadQAKeys(dest)
 	if err != nil {
 		return 0, err
@@ -432,6 +532,11 @@ func mergeQAFile(src, dest string) (int, error) {
 	scanner.Buffer(make([]byte, 64*1024), 32<<20)
 	added := 0
 	for scanner.Scan() {
+		if err := stopped(); err != nil {
+			_ = out.Close()
+			_ = os.Remove(tmp)
+			return 0, err
+		}
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
 			continue
@@ -478,7 +583,7 @@ func mergeQAFile(src, dest string) (int, error) {
 	return added, nil
 }
 
-func atomicCopy(src, dest string) error {
+func atomicCopy(src, dest string, stopped func() error) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -489,7 +594,7 @@ func atomicCopy(src, dest string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	if _, err := io.Copy(out, stoppableReader{in, stopped}); err != nil {
 		_ = out.Close()
 		_ = os.Remove(tmp)
 		return err
@@ -508,6 +613,19 @@ func atomicCopy(src, dest string) error {
 		return err
 	}
 	return nil
+}
+
+// stoppableReader ends a copy when the call is canceled.
+type stoppableReader struct {
+	r       io.Reader
+	stopped func() error
+}
+
+func (s stoppableReader) Read(p []byte) (int, error) {
+	if err := s.stopped(); err != nil {
+		return 0, err
+	}
+	return s.r.Read(p)
 }
 
 var qaBufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}

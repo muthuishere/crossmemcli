@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -60,9 +61,15 @@ func (c *Client) listAgy(limit int, folders []string, includeSubagents bool) ([]
 	}
 	defer db.Close()
 
+	// A conversation can count no steps and still have its text in the CLI's
+	// search index, which eachAgyEvent reads. Older releases have no index.
+	with := "step_count > 0"
+	if c.hasColumn(db, "conversations_fts_content", "c0") {
+		with += " or conversation_id in (select c0 from conversations_fts_content where c1 >= 0)"
+	}
 	rows, err := withRetry(c.log, "query agy sessions", func() (*sql.Rows, error) {
 		query, args := listQuery(`select conversation_id, title, last_modified_time, workspace_uris, parent_conversation_id
-			from conversation_summaries where step_count > 0 order by last_modified_time desc`, limit, len(folders) > 0)
+			from conversation_summaries where `+with+` order by last_modified_time desc`, limit, len(folders) > 0)
 		return db.QueryContext(c.context(), query, args...)
 	})
 	if err != nil {
@@ -165,17 +172,38 @@ func parseAgyTime(value string) time.Time {
 
 // agyEvents reads the user and agent turns of one conversation, in order.
 func (c *Client) agyEvents(id string) []event {
+	var events []event
+	c.eachAgyEvent(id, &readStats{}, func(e event) { events = append(events, e) })
+	return events
+}
+
+// eachAgyEvent streams one conversation's turns. The step payloads hold the
+// full text. A conversation with none of it there is read from the text the CLI
+// indexed for its own search, in the summaries database.
+func (c *Client) eachAgyEvent(id string, st *readStats, emit func(event)) {
+	found := false
+	c.eachAgyStep(id, st, func(e event) {
+		found = true
+		emit(e)
+	})
+	if !found {
+		c.eachAgyIndexed(id, st, emit)
+	}
+}
+
+func (c *Client) eachAgyStep(id string, st *readStats, emit func(event)) {
 	path := c.agyConversationDB(id)
 	if path == "" {
-		return nil
+		return
 	}
 	if _, err := os.Stat(path); err != nil {
-		return nil
+		return
 	}
 	db, err := openAgySQLite(path)
 	if err != nil {
 		c.log.debugf("agy events open err=%q", err)
-		return nil
+		st.unreadable.Add(1)
+		return
 	}
 	defer db.Close()
 	rows, err := withRetry(c.log, "query agy events", func() (*sql.Rows, error) {
@@ -183,11 +211,12 @@ func (c *Client) agyEvents(id string) []event {
 	})
 	if err != nil {
 		c.log.debugf("agy events query session=%q err=%q", id, err)
-		return nil
+		st.unreadable.Add(1)
+		return
 	}
 	defer rows.Close()
+	defer c.checkRows(rows, st)
 
-	var events []event
 	for rows.Next() {
 		var kind int
 		var payload []byte
@@ -202,15 +231,127 @@ func (c *Client) agyEvents(id string) []event {
 		case agyStepUser:
 			text := strings.TrimSpace(pbString(pbField(payload, 19), 2))
 			if text != "" && !isSyntheticText(text) {
-				events = append(events, event{kind: "user", text: text, at: at})
+				emit(event{kind: "user", text: text, at: at})
 			}
 		case agyStepAgent:
 			if text := strings.TrimSpace(pbString(pbField(payload, 20), 1)); text != "" {
-				events = append(events, event{kind: "assistant", text: text, at: at})
+				emit(event{kind: "assistant", text: text, at: at})
 			}
 		}
 	}
-	return events
+}
+
+type agyIndexed struct {
+	step int
+	user bool
+	text string
+}
+
+// eachAgyIndexed reads the search index: the user and agent bodies of a run of
+// steps, each cut by its [[step, byteOffset], …] list.
+func (c *Client) eachAgyIndexed(id string, st *readStats, emit func(event)) {
+	path := c.agySummaryDB()
+	if path == "" {
+		return
+	}
+	db, err := openAgySQLite(path)
+	if err != nil {
+		st.unreadable.Add(1)
+		return
+	}
+	defer db.Close()
+	rows, err := db.Query(`select c8, c9, c13, c14 from conversations_fts_content where c0 = ? and c1 >= 0 order by c1`, id)
+	if err != nil {
+		// Older releases have no index.
+		c.log.debugf("agy index query session=%q err=%q", id, err)
+		return
+	}
+	defer rows.Close()
+	defer c.checkRows(rows, st)
+	var steps []agyIndexed
+	for rows.Next() {
+		var userOffsets, agentOffsets, userBody, agentBody sql.NullString
+		if rows.Scan(&userOffsets, &agentOffsets, &userBody, &agentBody) != nil {
+			continue
+		}
+		steps = append(steps, splitSteps(userOffsets.String, userBody.String, true)...)
+		steps = append(steps, splitSteps(agentOffsets.String, agentBody.String, false)...)
+	}
+	if len(steps) == 0 {
+		return
+	}
+	sort.SliceStable(steps, func(i, j int) bool { return steps[i].step < steps[j].step })
+	times := c.agyStepTimes(id)
+	for _, s := range steps {
+		kind := "assistant"
+		if s.user {
+			kind = "user"
+			if isSyntheticText(s.text) {
+				continue
+			}
+		}
+		emit(event{kind: kind, text: s.text, at: times[s.step]})
+	}
+}
+
+func splitSteps(offsets string, body string, user bool) []agyIndexed {
+	var pairs [][2]int
+	if offsets == "" || json.Unmarshal([]byte(offsets), &pairs) != nil {
+		return nil
+	}
+	var steps []agyIndexed
+	for i, p := range pairs {
+		start, end := p[1], len(body)
+		if i+1 < len(pairs) {
+			end = min(pairs[i+1][1], len(body))
+		}
+		if start < 0 || start > len(body) || end < start {
+			continue
+		}
+		if text := strings.TrimSpace(body[start:end]); text != "" {
+			steps = append(steps, agyIndexed{step: p[0], user: user, text: text})
+		}
+	}
+	return steps
+}
+
+// agyStepTimes maps step index to creation time, from field 1 of each step's
+// metadata. A missing database yields none.
+func (c *Client) agyStepTimes(id string) map[int]time.Time {
+	times := map[int]time.Time{}
+	path := c.agyConversationDB(id)
+	if path == "" {
+		return times
+	}
+	if _, err := os.Stat(path); err != nil {
+		return times
+	}
+	db, err := openAgySQLite(path)
+	if err != nil {
+		return times
+	}
+	defer db.Close()
+	rows, err := db.Query(`select idx, substr(metadata, 1, 64) from steps`)
+	if err != nil {
+		c.log.debugf("agy step times err=%q", err)
+		return times
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var idx int
+		var meta []byte
+		if rows.Scan(&idx, &meta) != nil {
+			continue
+		}
+		pbEach(pbField(meta, 1), func(num int, wire int, v uint64, _ []byte) bool {
+			if num == 1 && wire == 0 && v >= 1_000_000_000 && v <= 4_000_000_000 {
+				times[idx] = time.Unix(int64(v), 0).UTC()
+				return false
+			}
+			return true
+		})
+	}
+	return times
 }
 
 func (c *Client) agyQuestions(id string) (string, string) {

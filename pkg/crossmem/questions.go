@@ -51,6 +51,8 @@ func (c *Client) sessionQuestions(session Session) (string, string) {
 		return c.agyQuestions(session.ID)
 	case "copilot-cli":
 		return c.copilotCLIQuestions(session.ID)
+	case "grok", "kimi", "gemini":
+		return c.eventsQuestions(session)
 	default:
 		return c.jsonlQuestions(session.Path, session.Provider)
 	}
@@ -254,6 +256,8 @@ var syntheticPrefixes = []string{
 	"<task-notification>",
 	"<user-prompt-submit-hook>",
 	"<bash-input>",
+	"<session_context>",
+	"<user_info>",
 	"<bash-stdout>",
 	"[Request interrupted",
 	"# AGENTS.md",

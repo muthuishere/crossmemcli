@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"strings"
 	"time"
 
@@ -19,12 +18,24 @@ type event struct {
 	at   time.Time
 }
 
+// turnMode says how much of a turn is kept.
+type turnMode int
+
+const (
+	// turnFull keeps every message: tool calls, output and thinking.
+	turnFull turnMode = iota
+	// turnLite keeps only the question and the answer.
+	turnLite
+	// turnSlim is turnLite for `export --slim`: tool traffic is skipped before
+	// decoding where the store allows, and does not start a turn of its own.
+	turnSlim
+)
+
 // eachQA calls emit with each question/answer turn of session as it is read, so
-// a transcript is never held whole. lite keeps only the question and the
-// answer: tool calls, tool output and thinking are dropped as they are read.
-func (c *Client) eachQA(session Session, lite bool, plan budget.Plan, st *readStats, emit func(QARecord)) {
-	turns := newTurnBuilder(session, lite, plan.MaxTurn, emit)
-	c.eachEvent(session, plan.MaxLine, st, turns.add)
+// a transcript is never held whole.
+func (c *Client) eachQA(session Session, mode turnMode, plan budget.Plan, st *readStats, emit func(QARecord)) {
+	turns := newTurnBuilder(session, mode, plan.MaxTurn, emit)
+	c.eachEvent(session, mode == turnSlim, plan.MaxLine, st, turns.add)
 	turns.flush()
 	st.cutTurns.Add(int64(turns.cut))
 }
@@ -33,56 +44,52 @@ func (c *Client) eachQA(session Session, lite bool, plan budget.Plan, st *readSt
 func (c *Client) sessionEvents(session Session) []event {
 	var events []event
 	plan, st := c.plan(), &readStats{}
-	c.eachEvent(session, plan.MaxLine, st, func(e event) { events = append(events, e) })
+	c.eachEvent(session, false, plan.MaxLine, st, func(e event) { events = append(events, e) })
 	c.report(st, plan.MaxLine, plan.MaxTurn)
 	return events
 }
 
-func (c *Client) eachEvent(session Session, maxLine int, st *readStats, emit func(event)) {
-	var events []event
+// eachEvent streams one session's events in order. textOnly asks for user and
+// assistant text: tool traffic may then be left unread.
+func (c *Client) eachEvent(session Session, textOnly bool, maxLine int, st *readStats, emit func(event)) {
+	if src, ok := sourceFor(session.Provider); ok {
+		src.events(c, session, textOnly, maxLine, st, emit)
+		return
+	}
 	switch session.Provider {
 	case "devin":
-		c.eachDevinEvent(session.ID, emit)
+		c.eachDevinEvent(session.ID, textOnly, st, emit)
 	case "opencode":
-		c.eachOpenCodeEvent(session.ID, emit)
+		c.eachOpenCodeEvent(session.ID, textOnly, st, emit)
 	case "agy":
-		events = c.agyEvents(session.ID)
+		c.eachAgyEvent(session.ID, st, emit)
 	case "copilot-cli":
-		events = c.copilotCLIEvents(session.ID)
+		for _, e := range c.copilotCLIEvents(session.ID, st) {
+			emit(e)
+		}
 	default:
-		c.eachJSONLEvent(session.Path, session.Provider, maxLine, st, emit)
-	}
-	for _, e := range events {
-		emit(e)
+		c.eachJSONLEvent(session.Path, session.Provider, textOnly, maxLine, st, emit)
 	}
 }
 
-func (c *Client) eachJSONLEvent(path string, provider string, maxLine int, st *readStats, emit func(event)) {
-	file, err := withRetry(c.log, "open jsonl events "+path, func() (*os.File, error) {
-		return os.Open(path)
-	})
-	if err != nil {
-		c.log.debugf("events open path=%q err=%q", path, err)
-		st.unreadable.Add(1)
-		return
-	}
-	defer file.Close()
-	skipped, err := eachLine(file, maxLine, func(line []byte) {
-		if c.canceled() != nil {
+// A text-only read skips whole lines that can only hold tool traffic before
+// decoding them: a Claude tool result is a "user" line carrying toolUseResult,
+// and every Codex line with conversational text names a message type.
+var (
+	claudeToolResultKey = []byte(`"toolUseResult"`)
+	codexMessageKey     = []byte(`message"`)
+)
+
+func (c *Client) eachJSONLEvent(path string, provider string, textOnly bool, maxLine int, st *readStats, emit func(event)) {
+	c.eachFileLine(path, maxLine, st, func(line []byte) {
+		if textOnly && (provider == "claude" && bytes.Contains(line, claudeToolResultKey) ||
+			provider == "codex" && !bytes.Contains(line, codexMessageKey)) {
 			return
 		}
 		for _, e := range eventsFromLine(line, provider) {
 			emit(e)
 		}
 	})
-	if skipped > 0 {
-		c.log.debugf("events path=%q skipped_long_lines=%d max_line=%d", path, skipped, maxLine)
-		st.longLines.Add(int64(skipped))
-	}
-	if err != nil {
-		c.log.debugf("events read path=%q err=%q", path, err)
-		st.unreadable.Add(1)
-	}
 }
 
 func eventsFromLine(line []byte, provider string) []event {
@@ -311,7 +318,10 @@ func copilotEvents(obj map[string]any) []event {
 // until the next one.
 type turnBuilder struct {
 	session Session
-	lite    bool
+	mode    turnMode
+	// fallback is the time of a turn the store did not timestamp: the turn
+	// before it, else the session's start. Both stay put as a session grows.
+	fallback time.Time
 	// maxBytes caps the text kept for one turn; cut counts turns that hit it.
 	maxBytes int
 	emit     func(QARecord)
@@ -324,8 +334,12 @@ type turnBuilder struct {
 	cut      int
 }
 
-func newTurnBuilder(session Session, lite bool, maxBytes int, emit func(QARecord)) *turnBuilder {
-	return &turnBuilder{session: session, lite: lite, maxBytes: maxBytes, emit: emit}
+func newTurnBuilder(session Session, mode turnMode, maxBytes int, emit func(QARecord)) *turnBuilder {
+	fallback := session.created
+	if fallback.IsZero() {
+		fallback = session.Modified
+	}
+	return &turnBuilder{session: session, mode: mode, fallback: fallback.UTC(), maxBytes: maxBytes, emit: emit}
 }
 
 func (b *turnBuilder) flush() {
@@ -346,7 +360,9 @@ func (b *turnBuilder) flush() {
 func (b *turnBuilder) start(q string, at time.Time) {
 	b.flush()
 	if at.IsZero() {
-		at = b.session.Modified.UTC()
+		at = b.fallback
+	} else {
+		b.fallback = at
 	}
 	b.current = &QARecord{
 		SessionID: b.session.ID,
@@ -368,7 +384,7 @@ func (b *turnBuilder) ensure(at time.Time) {
 
 func (b *turnBuilder) message(m Message) {
 	b.messaged = true
-	if !b.lite {
+	if b.mode == turnFull {
 		b.current.Messages = append(b.current.Messages, m)
 	}
 }
@@ -407,10 +423,13 @@ func (b *turnBuilder) add(ev event) {
 		if ev.text == "" && (ev.kind == "thinking" || ev.name == "") {
 			return
 		}
+		if b.mode == turnSlim {
+			return
+		}
 		b.ensure(ev.at)
 		b.messaged = true
 		// Lite turns do not keep these, so they cost no room.
-		if b.lite || !b.room(len(ev.text)) {
+		if b.mode != turnFull || !b.room(len(ev.text)) {
 			return
 		}
 		m := Message{Role: ev.kind, Content: ev.text}
@@ -423,7 +442,7 @@ func (b *turnBuilder) add(ev event) {
 
 func qaPairs(events []event, session Session) []QARecord {
 	var pairs []QARecord
-	b := newTurnBuilder(session, false, 0, func(qa QARecord) { pairs = append(pairs, qa) })
+	b := newTurnBuilder(session, turnFull, 0, func(qa QARecord) { pairs = append(pairs, qa) })
 	for _, ev := range events {
 		b.add(ev)
 	}
@@ -506,7 +525,7 @@ func asList(value any) []any {
 	return []any{value}
 }
 
-func (c *Client) eachDevinEvent(sessionID string, emit func(event)) {
+func (c *Client) eachDevinEvent(sessionID string, textOnly bool, st *readStats, emit func(event)) {
 	if sessionID == "" {
 		return
 	}
@@ -520,19 +539,32 @@ func (c *Client) eachDevinEvent(sessionID string, emit func(event)) {
 		return
 	}
 	defer db.Close()
+	// created_at is each node's own time; older stores lack the column.
+	createdAt := "0"
+	if c.hasColumn(db, "message_nodes", "created_at") {
+		createdAt = "coalesce(created_at, 0)"
+	}
+	query := `select chat_message, ` + createdAt + ` from message_nodes where session_id = ?`
+	if textOnly {
+		query += ` and case when json_valid(chat_message) then json_extract(chat_message, '$.role') end in ('user', 'assistant')`
+	}
 	rows, err := withRetry(c.log, "query devin events", func() (*sql.Rows, error) {
-		return db.Query(`select chat_message from message_nodes where session_id = ? order by node_id`, sessionID)
+		return db.Query(query+` order by node_id`, sessionID)
 	})
 	if err != nil {
 		c.log.debugf("devin events query session=%q err=%q", sessionID, err)
+		st.unreadable.Add(1)
 		return
 	}
 	defer rows.Close()
+	defer c.checkRows(rows, st)
 	for rows.Next() {
 		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var created int64
+		if err := rows.Scan(&raw, &created); err != nil {
 			continue
 		}
+		at := unixFlexible(created)
 		var obj map[string]any
 		if json.Unmarshal([]byte(raw), &obj) != nil {
 			continue
@@ -540,58 +572,75 @@ func (c *Client) eachDevinEvent(sessionID string, emit func(event)) {
 		role := stringValue(obj["role"])
 		if role != "user" && role != "assistant" {
 			if name := stringValue(obj["tool"]); name != "" {
-				emit(event{kind: "tool", name: name, text: rawString(jsonRaw(obj["content"]))})
+				emit(event{kind: "tool", name: name, text: rawString(jsonRaw(obj["content"])), at: at})
 			}
 			continue
 		}
-		for _, e := range contentEvents(role, jsonRaw(obj["content"]), time.Time{}) {
+		for _, e := range contentEvents(role, jsonRaw(obj["content"]), at) {
 			emit(e)
 		}
 	}
 }
 
-func (c *Client) copilotCLIEvents(sessionID string) []event {
+func (c *Client) copilotCLIEvents(sessionID string, st *readStats) []event {
 	if sessionID == "" {
 		return nil
 	}
 	db, _, _, err := c.openCopilotCLIDB()
 	if err != nil {
 		c.log.debugf("copilot-cli events open err=%q", err)
+		st.unreadable.Add(1)
 		return nil
 	}
 	defer db.Close()
+	stamp := "''"
+	if c.hasColumn(db, "turns", "timestamp") {
+		stamp = "coalesce(timestamp, '')"
+	}
 	rows, err := withRetry(c.log, "query copilot-cli events", func() (*sql.Rows, error) {
-		return db.Query(`select user_message, assistant_response from turns where session_id = ? order by turn_index`, sessionID)
+		return db.Query(`select user_message, assistant_response, `+stamp+` from turns where session_id = ? order by turn_index`, sessionID)
 	})
 	if err != nil {
 		c.log.debugf("copilot-cli events query session=%q err=%q", sessionID, err)
+		st.unreadable.Add(1)
 		return nil
 	}
 	defer rows.Close()
+	defer c.checkRows(rows, st)
 	var events []event
 	for rows.Next() {
 		var user, assistant sql.NullString
-		if err := rows.Scan(&user, &assistant); err != nil {
+		var when string
+		if err := rows.Scan(&user, &assistant, &when); err != nil {
 			continue
 		}
+		at := parseStamp(when)
 		if text := strings.TrimSpace(user.String); text != "" && !isSyntheticText(text) {
-			events = append(events, event{kind: "user", text: text})
+			events = append(events, event{kind: "user", text: text, at: at})
 		}
 		if text := strings.TrimSpace(assistant.String); text != "" {
-			events = append(events, event{kind: "assistant", text: text})
+			events = append(events, event{kind: "assistant", text: text, at: at})
 		}
 	}
 	return events
 }
 
-func (c *Client) eachOpenCodeEvent(sessionID string, emit func(event)) {
+// checkRows counts a query that stopped part way.
+func (c *Client) checkRows(rows *sql.Rows, st *readStats) {
+	if err := rows.Err(); err != nil {
+		c.log.debugf("query rows err=%q", err)
+		st.unreadable.Add(1)
+	}
+}
+
+func (c *Client) eachOpenCodeEvent(sessionID string, textOnly bool, st *readStats, emit func(event)) {
 	if sessionID == "" {
 		return
 	}
 	// The first database that has anything for this session is the one.
 	for _, dbPath := range c.openCodeDBs() {
 		found := false
-		c.eachOpenCodeEventInDB(dbPath, sessionID, func(e event) {
+		c.eachOpenCodeEventInDB(dbPath, sessionID, textOnly, st, func(e event) {
 			found = true
 			emit(e)
 		})
@@ -601,26 +650,35 @@ func (c *Client) eachOpenCodeEvent(sessionID string, emit func(event)) {
 	}
 }
 
-func (c *Client) eachOpenCodeEventInDB(dbPath string, sessionID string, emit func(event)) {
+func (c *Client) eachOpenCodeEventInDB(dbPath string, sessionID string, textOnly bool, st *readStats, emit func(event)) {
 	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(250)")
 	if err != nil {
 		c.log.debugf("opencode events open db=%q err=%q", dbPath, err)
 		return
 	}
 	defer db.Close()
+	query := `select ` + openCodeRole + `, p.data, m.time_created from part p join message m on m.id = p.message_id where p.session_id = ?`
+	if textOnly {
+		// Tool parts carry whole command outputs; do not pull them out.
+		query += ` and case when json_valid(p.data) then json_extract(p.data, '$.type') end = 'text'`
+	}
 	rows, err := withRetry(c.log, "query opencode events", func() (*sql.Rows, error) {
-		return db.Query(`select `+openCodeRole+`, p.data from part p join message m on m.id = p.message_id where p.session_id = ? order by m.time_created, p.time_created`, sessionID)
+		return db.Query(query+` order by m.time_created, p.time_created`, sessionID)
 	})
 	if err != nil {
 		c.log.debugf("opencode events query session=%q err=%q", sessionID, err)
+		st.unreadable.Add(1)
 		return
 	}
 	defer rows.Close()
+	defer c.checkRows(rows, st)
 	for rows.Next() {
 		var messageData, partData string
-		if err := rows.Scan(&messageData, &partData); err != nil {
+		var created int64
+		if err := rows.Scan(&messageData, &partData, &created); err != nil {
 			continue
 		}
+		at := unixFlexible(created)
 		var part map[string]any
 		if json.Unmarshal([]byte(partData), &part) != nil {
 			continue
@@ -641,7 +699,7 @@ func (c *Client) eachOpenCodeEventInDB(dbPath string, sessionID string, emit fun
 			if role != "user" && role != "assistant" {
 				role = "assistant"
 			}
-			emit(event{kind: role, text: text})
+			emit(event{kind: role, text: text, at: at})
 		case "tool":
 			name := stringValue(part["tool"])
 			if name == "" {
@@ -657,14 +715,14 @@ func (c *Client) eachOpenCodeEventInDB(dbPath string, sessionID string, emit fun
 				output = state["output"]
 			}
 			if text := rawString(jsonRaw(input)); text != "" || name != "" {
-				emit(event{kind: "tool", name: name, text: text})
+				emit(event{kind: "tool", name: name, text: text, at: at})
 			}
 			if text := rawString(jsonRaw(output)); text != "" {
-				emit(event{kind: "tool", name: "result", text: text})
+				emit(event{kind: "tool", name: "result", text: text, at: at})
 			}
 		case "reasoning", "thinking":
 			if text := strings.TrimSpace(stringValue(part["text"])); text != "" {
-				emit(event{kind: "thinking", text: text})
+				emit(event{kind: "thinking", text: text, at: at})
 			}
 		}
 	}

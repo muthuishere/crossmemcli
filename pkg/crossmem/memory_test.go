@@ -167,9 +167,9 @@ func TestSearchMatchesWholeFileReference(t *testing.T) {
 	for _, s := range sessions {
 		old := wholeFilePairs(t, c, s)
 		var lite []QARecord
-		c.eachQA(s, true, c.plan(), &readStats{}, func(qa QARecord) { lite = append(lite, qa) })
+		c.eachQA(s, turnLite, c.plan(), &readStats{}, func(qa QARecord) { lite = append(lite, qa) })
 		var full []QARecord
-		c.eachQA(s, false, c.plan(), &readStats{}, func(qa QARecord) { full = append(full, qa) })
+		c.eachQA(s, turnFull, c.plan(), &readStats{}, func(qa QARecord) { full = append(full, qa) })
 		if !reflect.DeepEqual(full, old) {
 			t.Fatalf("%s: full turns differ", s.Path)
 		}
