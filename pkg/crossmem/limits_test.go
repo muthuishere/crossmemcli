@@ -88,6 +88,23 @@ func TestInitConfigDoesNotPinThePercent(t *testing.T) {
 	}
 }
 
+func TestABrokenConfigKeepsOrReportsTheMemoryShare(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("CROSSMEM_CONFIG", path)
+	t.Cleanup(resetConfig)
+
+	mustWrite(t, path, `{"memory":{"percent":2},"stores":{"bogus":"x"}}`)
+	resetConfig()
+	if m := defaultClient().config.Memory; m.Percent != 2 {
+		t.Fatalf("a bad store key dropped the limit: %+v", m)
+	}
+	mustWrite(t, path, "not json")
+	resetConfig()
+	if m := defaultClient().config.Memory; m.Note == "" {
+		t.Fatal("an unreadable config says nothing about the limit")
+	}
+}
+
 func TestProcessesShareTheLowestLimit(t *testing.T) {
 	t.Setenv(budget.Env, "")
 	dir := t.TempDir()

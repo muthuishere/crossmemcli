@@ -236,7 +236,13 @@ func defaultClient() *Client {
 			// and ignored, leaving the built-in candidates in force. `crossmem
 			// config` surfaces the error properly.
 			c.log.debugf("config load err=%q", err)
-			config = Config{Path: config.Path, Exists: config.Exists}
+			// The memory share survives the rest of the file being ignored: a
+			// typo elsewhere must not quietly raise a lowered limit.
+			memory := config.Memory
+			if memory == (MemoryConfig{}) && config.Exists {
+				memory.Note = "the config file could not be used; memory.percent is the default"
+			}
+			config = Config{Path: config.Path, Exists: config.Exists, Memory: memory}
 		}
 		c.config = config
 		defaultCli = c
