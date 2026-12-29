@@ -39,6 +39,13 @@ and passwords with `[REDACTED]`. Every word must match. Each hit prints a date, 
 `crossmem load --session <ref>` line: load just the one or two hits that matter, never the whole folder.
 A global search over a long window can take tens of seconds; narrow with `--since`, `--provider` or a folder.
 
+**Do not start several searches at once.** crossmem runs one heavy command at a time to bound memory, so parallel
+searches only queue. Ask everything in one pass instead:
+
+```sh
+crossmem search --global --json --query "rate limit" --query "oauth refresh"   # [{"query":…,"hits":[…]}]
+```
+
 ## The load flow (the hot path)
 
 **Always show the folder's sessions and wait for a confirm before loading.**

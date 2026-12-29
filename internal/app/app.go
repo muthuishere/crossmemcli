@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/muthuishere/crossmemcli/internal/budget"
 	"github.com/muthuishere/crossmemcli/internal/version"
 	"github.com/muthuishere/crossmemcli/pkg/crossmem"
 	"github.com/muthuishere/crossmemcli/pkg/skillinstall"
@@ -101,6 +103,7 @@ Examples:
 `
 
 const searchHelpText = `Usage: crossmem search [options] <words>
+       crossmem search [options] --query "<words>" --query "<words>" ...
 
 Find past questions and answers by words, across every agent's sessions
 (Claude, Codex, Devin, Copilot, OpenCode, agy). Only questions and answers are
@@ -108,6 +111,13 @@ searched, not tool output, so it is fast. Every word must appear in the turn.
 
 Default scope is the current folder (and its git worktrees). Pass --global to
 search every folder, or --folder <path> for another one.
+
+Ask for several things in one run with --query: one pass over the transcripts
+answers all of them, so do that instead of starting one search per question.
+With --json the output is then [{"query": "...", "hits": [...]}].
+
+Only one heavy crossmem command runs at a time, to bound memory (all crossmem
+processes together stay within 5% of RAM). Others wait their turn and say so.
 
 Each hit shows the date, folder, a short snippet and the session ref to load
 with: crossmem load --session <ref>. Identical turns found in more than one
@@ -118,7 +128,8 @@ Options:
   --folder <path>                         search sessions for this folder
   --provider <name>                       agy, claude, codex, copilot, copilot-cli, devin, karya, opencode, or all (default: all)
   --since <duration>                      only sessions modified within e.g. 30d, 12h (default: all time)
-  --limit <number>                        maximum hits (default: 20)
+  --limit <number>                        maximum hits, per query (default: 20)
+  --query <words>                         one query; repeatable
   --include-current                       also search the session this process is running inside
   --no-worktrees                          match only this folder, not the repo's other git worktrees
   --json                                  print hits as JSON
@@ -128,6 +139,7 @@ Examples:
   crossmem search "rate limit"
   crossmem search --global --since 30d npm trusted publishing
   crossmem search --provider codex --json oauth refresh
+  crossmem search --global --query "rate limit" --query "oauth refresh"
 `
 
 const listHelpText = `Usage: crossmem list [options] [folder]
@@ -420,6 +432,12 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 	if args[0] != "install" && args[0] != "uninstall" {
 		ensureSkillsInstalled(stderr)
 	}
+	// A backstop only: what keeps memory bounded is the streaming readers and
+	// the one-heavy-command gate. The Go limit is soft.
+	debug.SetMemoryLimit(budget.New().Heap)
+	// The live heap is small and the garbage large, so the default collects
+	// thousands of times a run. Collect less often, within the limit above.
+	debug.SetGCPercent(300)
 
 	switch args[0] {
 	case "init":
@@ -1151,11 +1169,16 @@ func runSearch(args []string, stdout io.Writer) error {
 	jsonOut := fs.Bool("json", false, "print JSON")
 	includeCurrent := fs.Bool("include-current", false, "include the current session")
 	noWorktrees := fs.Bool("no-worktrees", false, "match only this folder")
+	var queries repeatedFlag
+	fs.Var(&queries, "query", "one query; repeatable")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
-	query := strings.TrimSpace(strings.Join(words, " "))
-	if query == "" {
+	multi := len(queries) > 0
+	if query := strings.TrimSpace(strings.Join(words, " ")); query != "" {
+		queries = append(repeatedFlag{query}, queries...)
+	}
+	if len(queries) == 0 {
 		return fmt.Errorf("crossmem search: give the words to look for\n\n%s", searchHelpText)
 	}
 	cwd := *folder
@@ -1171,28 +1194,43 @@ func runSearch(args []string, stdout io.Writer) error {
 		window = d
 	}
 	sp := startSpinner(os.Stderr, "Searching sessions…")
-	hits, err := crossmem.SearchSessions(crossmem.SearchOptions{
-		Query:               query,
+	results, err := crossmem.SearchSessionsMany(crossmem.SearchOptions{
 		Provider:            *provider,
 		CWD:                 cwd,
 		Since:               window,
 		Limit:               *limit,
 		IncludeCurrent:      *includeCurrent,
 		SkipLinkedWorktrees: *noWorktrees,
-	})
+	}, queries)
 	sp.Stop()
 	if err != nil {
 		return err
 	}
-	if *jsonOut {
-		if hits == nil {
-			hits = []crossmem.Hit{}
+	for i := range results {
+		if results[i].Hits == nil {
+			results[i].Hits = []crossmem.Hit{}
 		}
-		return writeJSON(stdout, hits)
 	}
+	if *jsonOut {
+		// One positional query keeps the plain array of hits.
+		if !multi {
+			return writeJSON(stdout, results[0].Hits)
+		}
+		return writeJSON(stdout, results)
+	}
+	for _, result := range results {
+		if multi {
+			fmt.Fprintf(stdout, "== %s\n", result.Query)
+		}
+		printHits(stdout, result.Hits)
+	}
+	return nil
+}
+
+func printHits(stdout io.Writer, hits []crossmem.Hit) {
 	if len(hits) == 0 {
 		fmt.Fprintln(stdout, "no matches")
-		return nil
+		return
 	}
 	for i, h := range hits {
 		when := h.Time
@@ -1209,7 +1247,6 @@ func runSearch(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "  load:    crossmem load --session %s\n", h.Ref)
 	}
-	return nil
 }
 
 // parseSince accepts Go durations plus a d (days) and w (weeks) suffix.

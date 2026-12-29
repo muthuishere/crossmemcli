@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/muthuishere/crossmemcli/internal/budget"
 )
 
 // event is one conversational turn. No provider, model, agent, or token fields.
@@ -17,44 +19,70 @@ type event struct {
 	at   time.Time
 }
 
-func (c *Client) sessionQA(session Session) []QARecord {
-	return qaPairs(c.sessionEvents(session), session)
+// eachQA calls emit with each question/answer turn of session as it is read, so
+// a transcript is never held whole. lite keeps only the question and the
+// answer: tool calls, tool output and thinking are dropped as they are read.
+func (c *Client) eachQA(session Session, lite bool, plan budget.Plan, st *readStats, emit func(QARecord)) {
+	turns := newTurnBuilder(session, lite, plan.MaxTurn, emit)
+	c.eachEvent(session, plan.MaxLine, st, turns.add)
+	turns.flush()
+	st.cutTurns.Add(int64(turns.cut))
 }
 
+// sessionEvents returns every event of one session, for Transcript and previews.
 func (c *Client) sessionEvents(session Session) []event {
+	var events []event
+	plan, st := budget.New(), &readStats{}
+	c.eachEvent(session, plan.MaxLine, st, func(e event) { events = append(events, e) })
+	c.report(st, plan.MaxLine, plan.MaxTurn)
+	return events
+}
+
+func (c *Client) eachEvent(session Session, maxLine int, st *readStats, emit func(event)) {
+	var events []event
 	switch session.Provider {
 	case "devin":
-		return c.devinEvents(session.ID)
+		c.eachDevinEvent(session.ID, emit)
 	case "opencode":
-		return c.openCodeEvents(session.ID)
+		c.eachOpenCodeEvent(session.ID, emit)
 	case "agy":
-		return c.agyEvents(session.ID)
+		events = c.agyEvents(session.ID)
 	case "copilot-cli":
-		return c.copilotCLIEvents(session.ID)
+		events = c.copilotCLIEvents(session.ID)
 	default:
-		return c.jsonlEvents(session.Path, session.Provider)
+		c.eachJSONLEvent(session.Path, session.Provider, maxLine, st, emit)
+	}
+	for _, e := range events {
+		emit(e)
 	}
 }
 
-func (c *Client) jsonlEvents(path string, provider string) []event {
-	data, err := withRetry(c.log, "read jsonl events "+path, func() ([]byte, error) {
-		return os.ReadFile(path)
+func (c *Client) eachJSONLEvent(path string, provider string, maxLine int, st *readStats, emit func(event)) {
+	file, err := withRetry(c.log, "open jsonl events "+path, func() (*os.File, error) {
+		return os.Open(path)
 	})
 	if err != nil {
-		c.log.debugf("events read path=%q err=%q", path, err)
-		return nil
+		c.log.debugf("events open path=%q err=%q", path, err)
+		st.unreadable.Add(1)
+		return
 	}
-	var events []event
-	for len(data) > 0 {
-		line, rest, _ := bytes.Cut(data, []byte("\n"))
-		data = rest
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
+	defer file.Close()
+	skipped, err := eachLine(file, maxLine, func(line []byte) {
+		if c.canceled() != nil {
+			return
 		}
-		events = append(events, eventsFromLine(line, provider)...)
+		for _, e := range eventsFromLine(line, provider) {
+			emit(e)
+		}
+	})
+	if skipped > 0 {
+		c.log.debugf("events path=%q skipped_long_lines=%d max_line=%d", path, skipped, maxLine)
+		st.longLines.Add(int64(skipped))
 	}
-	return events
+	if err != nil {
+		c.log.debugf("events read path=%q err=%q", path, err)
+		st.unreadable.Add(1)
+	}
 }
 
 func eventsFromLine(line []byte, provider string) []event {
@@ -279,74 +307,127 @@ func copilotEvents(obj map[string]any) []event {
 	return events
 }
 
+// turnBuilder groups events into turns: a question and everything that followed
+// until the next one.
+type turnBuilder struct {
+	session Session
+	lite    bool
+	// maxBytes caps the text kept for one turn; cut counts turns that hit it.
+	maxBytes int
+	emit     func(QARecord)
+
+	current  *QARecord
+	answer   strings.Builder
+	messaged bool // the turn has content, whether or not it is being kept
+	size     int
+	over     bool
+	cut      int
+}
+
+func newTurnBuilder(session Session, lite bool, maxBytes int, emit func(QARecord)) *turnBuilder {
+	return &turnBuilder{session: session, lite: lite, maxBytes: maxBytes, emit: emit}
+}
+
+func (b *turnBuilder) flush() {
+	if b.current == nil {
+		return
+	}
+	if b.current.Q != "" || b.messaged {
+		b.current.A = b.answer.String()
+		b.emit(*b.current)
+	}
+	if b.over {
+		b.cut++
+	}
+	b.current, b.messaged, b.size, b.over = nil, false, 0, false
+	b.answer.Reset()
+}
+
+func (b *turnBuilder) start(q string, at time.Time) {
+	b.flush()
+	if at.IsZero() {
+		at = b.session.Modified.UTC()
+	}
+	b.current = &QARecord{
+		SessionID: b.session.ID,
+		Folder:    b.session.Workspace,
+		Q:         q,
+		Time:      at.UTC().Format(time.RFC3339),
+	}
+	if q != "" {
+		b.size = len(q)
+		b.message(Message{Role: "user", Content: q})
+	}
+}
+
+func (b *turnBuilder) ensure(at time.Time) {
+	if b.current == nil {
+		b.start("", at)
+	}
+}
+
+func (b *turnBuilder) message(m Message) {
+	b.messaged = true
+	if !b.lite {
+		b.current.Messages = append(b.current.Messages, m)
+	}
+}
+
+// room reports whether n more bytes of this turn may be kept.
+func (b *turnBuilder) room(n int) bool {
+	if b.maxBytes > 0 && b.size+n > b.maxBytes {
+		b.over = true
+		return false
+	}
+	b.size += n
+	return true
+}
+
+func (b *turnBuilder) add(ev event) {
+	switch ev.kind {
+	case "user":
+		if ev.text != "" {
+			b.start(ev.text, ev.at)
+		}
+	case "assistant":
+		if ev.text == "" {
+			return
+		}
+		b.ensure(ev.at)
+		b.messaged = true
+		if !b.room(len(ev.text)) {
+			return
+		}
+		if b.answer.Len() > 0 {
+			b.answer.WriteString("\n\n")
+		}
+		b.answer.WriteString(ev.text)
+		b.message(Message{Role: "assistant", Content: ev.text})
+	case "thinking", "tool":
+		if ev.text == "" && (ev.kind == "thinking" || ev.name == "") {
+			return
+		}
+		b.ensure(ev.at)
+		b.messaged = true
+		// Lite turns do not keep these, so they cost no room.
+		if b.lite || !b.room(len(ev.text)) {
+			return
+		}
+		m := Message{Role: ev.kind, Content: ev.text}
+		if ev.kind == "tool" {
+			m.Name = ev.name
+		}
+		b.message(m)
+	}
+}
+
 func qaPairs(events []event, session Session) []QARecord {
-	fallback := session.Modified.UTC()
 	var pairs []QARecord
-	var current *QARecord
-	flush := func() {
-		if current == nil {
-			return
-		}
-		if current.Q == "" && len(current.Messages) == 0 {
-			current = nil
-			return
-		}
-		pairs = append(pairs, *current)
-		current = nil
-	}
-	start := func(q string, at time.Time) {
-		flush()
-		if at.IsZero() {
-			at = fallback
-		}
-		current = &QARecord{
-			SessionID: session.ID,
-			Folder:    session.Workspace,
-			Q:         q,
-			Time:      at.UTC().Format(time.RFC3339),
-		}
-		if q != "" {
-			current.Messages = append(current.Messages, Message{Role: "user", Content: q})
-		}
-	}
-	ensure := func(at time.Time) {
-		if current == nil {
-			start("", at)
-		}
-	}
+	b := newTurnBuilder(session, false, 0, func(qa QARecord) { pairs = append(pairs, qa) })
 	for _, ev := range events {
-		switch ev.kind {
-		case "user":
-			if ev.text == "" {
-				continue
-			}
-			start(ev.text, ev.at)
-		case "assistant":
-			if ev.text == "" {
-				continue
-			}
-			ensure(ev.at)
-			if current.A == "" {
-				current.A = ev.text
-			} else {
-				current.A += "\n\n" + ev.text
-			}
-			current.Messages = append(current.Messages, Message{Role: "assistant", Content: ev.text})
-		case "thinking":
-			if ev.text == "" {
-				continue
-			}
-			ensure(ev.at)
-			current.Messages = append(current.Messages, Message{Role: "thinking", Content: ev.text})
-		case "tool":
-			if ev.text == "" && ev.name == "" {
-				continue
-			}
-			ensure(ev.at)
-			current.Messages = append(current.Messages, Message{Role: "tool", Name: ev.name, Content: ev.text})
-		}
+		b.add(ev)
 	}
-	flush()
+	b.flush()
 	return pairs
 }
 
@@ -425,18 +506,18 @@ func asList(value any) []any {
 	return []any{value}
 }
 
-func (c *Client) devinEvents(sessionID string) []event {
+func (c *Client) eachDevinEvent(sessionID string, emit func(event)) {
 	if sessionID == "" {
-		return nil
+		return
 	}
 	dbPath := c.devinDB()
 	if dbPath == "" {
-		return nil
+		return
 	}
 	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(250)")
 	if err != nil {
 		c.log.debugf("devin events open err=%q", err)
-		return nil
+		return
 	}
 	defer db.Close()
 	rows, err := withRetry(c.log, "query devin events", func() (*sql.Rows, error) {
@@ -444,10 +525,9 @@ func (c *Client) devinEvents(sessionID string) []event {
 	})
 	if err != nil {
 		c.log.debugf("devin events query session=%q err=%q", sessionID, err)
-		return nil
+		return
 	}
 	defer rows.Close()
-	var events []event
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
@@ -460,13 +540,14 @@ func (c *Client) devinEvents(sessionID string) []event {
 		role := stringValue(obj["role"])
 		if role != "user" && role != "assistant" {
 			if name := stringValue(obj["tool"]); name != "" {
-				events = append(events, event{kind: "tool", name: name, text: rawString(jsonRaw(obj["content"]))})
+				emit(event{kind: "tool", name: name, text: rawString(jsonRaw(obj["content"]))})
 			}
 			continue
 		}
-		events = append(events, contentEvents(role, jsonRaw(obj["content"]), time.Time{})...)
+		for _, e := range contentEvents(role, jsonRaw(obj["content"]), time.Time{}) {
+			emit(e)
+		}
 	}
-	return events
 }
 
 func (c *Client) copilotCLIEvents(sessionID string) []event {
@@ -503,23 +584,28 @@ func (c *Client) copilotCLIEvents(sessionID string) []event {
 	return events
 }
 
-func (c *Client) openCodeEvents(sessionID string) []event {
+func (c *Client) eachOpenCodeEvent(sessionID string, emit func(event)) {
 	if sessionID == "" {
-		return nil
+		return
 	}
+	// The first database that has anything for this session is the one.
 	for _, dbPath := range c.openCodeDBs() {
-		if events := c.openCodeEventsFromDB(dbPath, sessionID); len(events) > 0 {
-			return events
+		found := false
+		c.eachOpenCodeEventInDB(dbPath, sessionID, func(e event) {
+			found = true
+			emit(e)
+		})
+		if found {
+			return
 		}
 	}
-	return nil
 }
 
-func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string) []event {
+func (c *Client) eachOpenCodeEventInDB(dbPath string, sessionID string, emit func(event)) {
 	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(250)")
 	if err != nil {
 		c.log.debugf("opencode events open db=%q err=%q", dbPath, err)
-		return nil
+		return
 	}
 	defer db.Close()
 	rows, err := withRetry(c.log, "query opencode events", func() (*sql.Rows, error) {
@@ -527,10 +613,9 @@ func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string) []event {
 	})
 	if err != nil {
 		c.log.debugf("opencode events query session=%q err=%q", sessionID, err)
-		return nil
+		return
 	}
 	defer rows.Close()
-	var events []event
 	for rows.Next() {
 		var messageData, partData string
 		if err := rows.Scan(&messageData, &partData); err != nil {
@@ -556,7 +641,7 @@ func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string) []event {
 			if role != "user" && role != "assistant" {
 				role = "assistant"
 			}
-			events = append(events, event{kind: role, text: text})
+			emit(event{kind: role, text: text})
 		case "tool":
 			name := stringValue(part["tool"])
 			if name == "" {
@@ -572,18 +657,17 @@ func (c *Client) openCodeEventsFromDB(dbPath string, sessionID string) []event {
 				output = state["output"]
 			}
 			if text := rawString(jsonRaw(input)); text != "" || name != "" {
-				events = append(events, event{kind: "tool", name: name, text: text})
+				emit(event{kind: "tool", name: name, text: text})
 			}
 			if text := rawString(jsonRaw(output)); text != "" {
-				events = append(events, event{kind: "tool", name: "result", text: text})
+				emit(event{kind: "tool", name: "result", text: text})
 			}
 		case "reasoning", "thinking":
 			if text := strings.TrimSpace(stringValue(part["text"])); text != "" {
-				events = append(events, event{kind: "thinking", text: text})
+				emit(event{kind: "thinking", text: text})
 			}
 		}
 	}
-	return events
 }
 
 func jsonRaw(value any) json.RawMessage {

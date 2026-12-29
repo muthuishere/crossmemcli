@@ -3,21 +3,22 @@ package crossmem
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha1"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
-	"sync/atomic"
+
+	"github.com/muthuishere/crossmemcli/internal/budget"
 )
 
 const (
 	qaJSONLName      = "qa.jsonl"
 	chatJSONLName    = "train.jsonl"
 	allSessionsLimit = 100000
-	writeBufSize     = 16 << 20
+	writeBufSize     = 1 << 20
 )
 
 // Message is one turn inside an exchange. role is user, assistant, tool, or thinking.
@@ -72,9 +73,9 @@ type ConvExportResult struct {
 	Replaced []ConvReplaceCount `json:"replaced,omitempty"`
 }
 
-// exportConversations writes one qa.jsonl (or train.jsonl) of Q&A across sessions. Workers
-// read transcripts in parallel and a single writer flushes to a temp file that
-// is renamed into place.
+// exportConversations writes one qa.jsonl (or train.jsonl) of Q&A across
+// sessions. Workers stream transcripts within the memory budget and write each
+// pair as it completes, to a temp file that is renamed into place.
 func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, error) {
 	if opts.Provider == "" {
 		opts.Provider = "all"
@@ -120,70 +121,49 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 	}
 
 	writer := bufio.NewWriterSize(file, writeBufSize)
-	lines := make(chan []byte, 64)
-	var writeErr error
-	var writerDone sync.WaitGroup
-	writerDone.Add(1)
-	go func() {
-		defer writerDone.Done()
-		for line := range lines {
-			if writeErr != nil {
-				continue
-			}
-			if _, err := writer.Write(line); err != nil {
-				writeErr = err
-			}
-		}
-	}()
-
-	workers := runtime.GOMAXPROCS(0) * 8
-	if workers < 16 {
-		workers = 16
-	}
-	if workers > 64 {
-		workers = 64
-	}
-	sem := make(chan struct{}, workers)
-	var wg sync.WaitGroup
-	var pairs atomic.Int64
-	var dropped ConvExportDropped
-	replaced := make([]int, len(filter.replace))
-	var countsMu sync.Mutex
-
-	for i := range sessions {
-		session := sessions[i]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			for _, pair := range c.sessionQA(session) {
-				counts := filter.rewrite(&pair)
-				if reason := filter.check(pair); reason != keepPair {
-					countsMu.Lock()
-					dropped.add(reason)
-					countsMu.Unlock()
-					continue
+	var (
+		mu       sync.Mutex // guards everything below, and the writer
+		writeErr error
+		pairs    int
+		dropped  ConvExportDropped
+		replaced = make([]int, len(filter.replace))
+	)
+	plan, st := budget.New(), &readStats{}
+	// The chat format writes only questions and answers. With --replace rules
+	// the rest is still read, so the replacement counts cover it.
+	lite := filter.chat && len(filter.replace) == 0
+	c.forEachSession(sessions, plan.Workers, plan.InFlight, func(_ int, session Session) {
+		c.eachQA(session, lite, plan, st, func(pair QARecord) {
+			counts := filter.rewrite(&pair)
+			reason := filter.check(pair)
+			var line []byte
+			if reason == keepPair {
+				var err error
+				if line, err = marshalLine(filter.record(pair)); err != nil {
+					return
 				}
-				if len(counts) > 0 {
-					countsMu.Lock()
-					for i, n := range counts {
-						replaced[i] += n
-					}
-					countsMu.Unlock()
-				}
-				line, err := marshalLine(filter.record(pair))
-				if err != nil {
-					continue
-				}
-				pairs.Add(1)
-				lines <- line
 			}
-		}()
+			mu.Lock()
+			defer mu.Unlock()
+			if reason != keepPair {
+				dropped.add(reason)
+				return
+			}
+			for i, n := range counts {
+				replaced[i] += n
+			}
+			pairs++
+			if writeErr == nil {
+				_, writeErr = writer.Write(line)
+			}
+		})
+	})
+	if err := c.canceled(); err != nil {
+		_ = file.Close()
+		_ = os.Remove(tmpPath)
+		return ConvExportResult{}, err
 	}
-	wg.Wait()
-	close(lines)
-	writerDone.Wait()
+	c.report(st, plan.MaxLine, plan.MaxTurn)
 
 	if writeErr != nil {
 		_ = file.Close()
@@ -212,7 +192,7 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 	result := ConvExportResult{
 		Out:      out,
 		Sessions: len(sessions),
-		QAPairs:  int(pairs.Load()),
+		QAPairs:  pairs,
 		QAFile:   qaPath,
 	}
 	if filter.active() {
@@ -361,7 +341,8 @@ func inspectQAFile(path string) (int, error) {
 }
 
 func qaKey(rec QARecord) string {
-	return rec.SessionID + "\x00" + rec.Time + "\x00" + rec.Q
+	sum := sha1.Sum([]byte(rec.SessionID + "\x00" + rec.Time + "\x00" + rec.Q))
+	return string(sum[:])
 }
 
 func loadQAKeys(path string) (map[string]struct{}, error) {
@@ -545,6 +526,8 @@ func marshalLine(record any) ([]byte, error) {
 	}
 	line := make([]byte, buf.Len())
 	copy(line, buf.Bytes())
-	qaBufPool.Put(buf)
+	if buf.Cap() <= bigBuffer {
+		qaBufPool.Put(buf)
+	}
 	return line, nil
 }

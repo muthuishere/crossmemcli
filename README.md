@@ -45,6 +45,25 @@ crossmem export --format chat --out ~/conversations --since 2026-06-01 --exclude
 
 `--replace` (or `--replace-file`) rewrites names and paths everywhere in the output. Secrets are not detected for you, so review the file before you share it.
 
+## Search
+
+```sh
+crossmem search --global rate limit                                    # every word must match
+crossmem search --global --query "rate limit" --query "oauth refresh"  # several questions, one pass
+```
+
+With `--query`, `--json` prints `[{"query": "...", "hits": [...]}]`; a plain query still prints an array of hits.
+
+## Memory
+
+All crossmem processes together stay within 5% of physical RAM:
+
+- transcripts are read line by line, and tool output is dropped as it is read;
+- one heavy command (search, export, list, load, update) runs at a time per user. The others wait for it, say so on stderr, and stop on Ctrl-C. The lock is released however its holder exits;
+- a line longer than the limit (32 MiB at most, less on small machines) is skipped, and stderr says how many were.
+
+`CROSSMEM_MEMORY_BUDGET=500M` lowers the budget. It cannot raise it.
+
 ## As a Go library
 
 ```go

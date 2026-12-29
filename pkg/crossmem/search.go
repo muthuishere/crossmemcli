@@ -3,14 +3,14 @@ package crossmem
 import (
 	"context"
 	"crypto/sha1"
-	"encoding/hex"
 	"errors"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/muthuishere/crossmemcli/internal/budget"
 )
 
 // SearchOptions selects what Search looks through. Only questions and answers
@@ -50,17 +50,60 @@ type Hit struct {
 	Score    int    `json:"score"`
 }
 
+// QueryHits is the hits for one query of a multi-query search.
+type QueryHits struct {
+	Query string `json:"query"`
+	Hits  []Hit  `json:"hits"`
+}
+
 // Search finds question/answer turns matching opts.Query across every agent's
 // sessions, drops duplicates (the same turn resumed or copied between tools),
 // and redacts secrets from what it returns.
 func (c *Client) Search(ctx context.Context, opts SearchOptions) ([]Hit, error) {
-	return c.with(ctx).search(opts)
+	cc := c.with(ctx)
+	if len(strings.Fields(opts.Query)) == 0 {
+		return nil, errNoWords
+	}
+	return gated(cc, func() ([]Hit, error) { return cc.search(opts) })
+}
+
+// SearchMany runs several queries in one pass over the sessions, which costs
+// about as much as one. opts.Query is ignored; opts.Limit applies per query.
+func (c *Client) SearchMany(ctx context.Context, opts SearchOptions, queries []string) ([]QueryHits, error) {
+	cc := c.with(ctx)
+	if _, err := parseQueries(queries); err != nil {
+		return nil, err
+	}
+	return gated(cc, func() ([]QueryHits, error) { return cc.searchMany(opts, queries) })
+}
+
+var errNoWords = errors.New("search: give at least one word to look for")
+
+func parseQueries(queries []string) ([][]string, error) {
+	terms := make([][]string, len(queries))
+	for i, q := range queries {
+		if terms[i] = strings.Fields(strings.ToLower(q)); len(terms[i]) == 0 {
+			return nil, errNoWords
+		}
+	}
+	if len(terms) == 0 {
+		return nil, errNoWords
+	}
+	return terms, nil
 }
 
 func (c *Client) search(opts SearchOptions) ([]Hit, error) {
-	terms := strings.Fields(strings.ToLower(opts.Query))
-	if len(terms) == 0 {
-		return nil, errors.New("search: give at least one word to look for")
+	results, err := c.searchMany(opts, []string{opts.Query})
+	if err != nil {
+		return nil, err
+	}
+	return results[0].Hits, nil
+}
+
+func (c *Client) searchMany(opts SearchOptions, queries []string) ([]QueryHits, error) {
+	terms, err := parseQueries(queries)
+	if err != nil {
+		return nil, err
 	}
 	limit := opts.Limit
 	if limit <= 0 {
@@ -88,94 +131,176 @@ func (c *Client) search(opts SearchOptions) ([]Hit, error) {
 		sessions = kept
 	}
 
-	workers := runtime.GOMAXPROCS(0) * 4
-	if workers < 8 {
-		workers = 8
+	collectors := make([]*collector, len(terms))
+	for i := range collectors {
+		collectors[i] = newCollector(limit)
 	}
-	sem := make(chan struct{}, workers)
-	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		seen = map[string]bool{}
-		hits []Hit
-	)
-	for i := range sessions {
-		session := sessions[i]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			if c.canceled() != nil {
-				return
-			}
-			for _, qa := range c.sessionQA(session) {
-				hit, ok := matchTurn(qa, terms)
+	plan, st := budget.New(), &readStats{}
+	c.forEachSession(sessions, plan.Workers, plan.InFlight, func(index int, session Session) {
+		turn := 0
+		c.eachQA(session, true, plan, st, func(qa QARecord) {
+			turn++
+			q, a := strings.ToLower(qa.Q), strings.ToLower(qa.A)
+			var key turnHash
+			for i, words := range terms {
+				score, ok := scoreTurn(q, a, words)
 				if !ok {
 					continue
 				}
-				key := turnKey(qa)
-				mu.Lock()
-				dup := seen[key]
-				seen[key] = true
-				mu.Unlock()
-				if dup {
-					continue
+				if key == (turnHash{}) {
+					key = turnKey(qa)
 				}
-				hit.Provider, hit.Ref, hit.SessionID = session.Provider, session.Ref, session.ID
-				if hit.Folder == "" {
-					hit.Folder = session.Workspace
-				}
-				mu.Lock()
-				hits = append(hits, hit)
-				mu.Unlock()
+				collectors[i].add(candidate{
+					key: key, score: score, time: qa.Time,
+					order: uint64(index)<<32 | uint64(uint32(turn)),
+				}, func() Hit {
+					hit := makeHit(qa, q, a, words[0], score)
+					hit.Provider, hit.Ref, hit.SessionID = session.Provider, session.Ref, session.ID
+					if hit.Folder == "" {
+						hit.Folder = session.Workspace
+					}
+					return hit
+				})
 			}
-		}()
-	}
-	wg.Wait()
+		})
+	})
 	if err := c.canceled(); err != nil {
 		return nil, err
 	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		if hits[i].Score != hits[j].Score {
-			return hits[i].Score > hits[j].Score
-		}
-		return hits[i].Time > hits[j].Time
-	})
-	if len(hits) > limit {
-		hits = hits[:limit]
+	c.report(st, plan.MaxLine, plan.MaxTurn)
+	results := make([]QueryHits, len(queries))
+	for i, query := range queries {
+		results[i] = QueryHits{Query: query, Hits: collectors[i].hits()}
 	}
-	return hits, nil
+	return results, nil
+}
+
+// scoreTurn reports whether every term occurs in the lowercased question or
+// answer, and how strongly.
+func scoreTurn(q, a string, terms []string) (int, bool) {
+	score := 0
+	for _, t := range terms {
+		inQ, inA := strings.Count(q, t), strings.Count(a, t)
+		if inQ+inA == 0 {
+			return 0, false
+		}
+		score += inQ*3 + inA
+	}
+	return score, true
 }
 
 // matchTurn reports whether every term occurs in the turn's question or answer.
 func matchTurn(qa QARecord, terms []string) (Hit, bool) {
 	q, a := strings.ToLower(qa.Q), strings.ToLower(qa.A)
-	score := 0
-	for _, t := range terms {
-		inQ, inA := strings.Count(q, t), strings.Count(a, t)
-		if inQ+inA == 0 {
-			return Hit{}, false
-		}
-		score += inQ*3 + inA
+	score, ok := scoreTurn(q, a, terms)
+	if !ok {
+		return Hit{}, false
 	}
+	return makeHit(qa, q, a, terms[0], score), true
+}
+
+func makeHit(qa QARecord, q, a, first string, score int) Hit {
 	in, text, lower := "answer", qa.A, a
-	if strings.Contains(q, terms[0]) {
+	if strings.Contains(q, first) {
 		in, text, lower = "question", qa.Q, q
 	}
 	return Hit{
 		Folder:   qa.Folder,
 		Time:     qa.Time,
 		In:       in,
-		Snippet:  RedactSecrets(snippetAround(text, lower, terms[0], 160)),
+		Snippet:  RedactSecrets(snippetAround(text, lower, first, 160)),
 		Question: RedactSecrets(shorten(qa.Q, 120)),
 		Score:    score,
-	}, true
+	}
 }
 
-func turnKey(qa QARecord) string {
-	sum := sha1.Sum([]byte(strings.Join(strings.Fields(qa.Q), " ") + "\x00" + strings.Join(strings.Fields(qa.A), " ")))
-	return hex.EncodeToString(sum[:])
+// candidate is what ranks a match. order is the session's place in the listing
+// (newest first) and the turn's place in it.
+type candidate struct {
+	key   turnHash
+	score int
+	time  string
+	order uint64
+}
+
+// before is the ranking: best score, then newest, then listing order.
+func (x candidate) before(y candidate) bool {
+	if x.score != y.score {
+		return x.score > y.score
+	}
+	if x.time != y.time {
+		return x.time > y.time
+	}
+	return x.order < y.order
+}
+
+type ranked struct {
+	candidate
+	hit Hit
+}
+
+// collector keeps the best hits of one query. Of identical turns the one from
+// the newest session wins, whatever order they were read in. It holds the text
+// of about 2*limit hits and a small key for every other distinct match.
+type collector struct {
+	mu    sync.Mutex
+	limit int
+	first map[turnHash]uint64 // lowest order seen for each distinct turn
+	top   map[turnHash]ranked
+	worst *candidate // once pruned, nothing ranked after this can get in
+}
+
+func newCollector(limit int) *collector {
+	return &collector{limit: limit, first: map[turnHash]uint64{}, top: map[turnHash]ranked{}}
+}
+
+// add offers a match; build makes its Hit and only runs if it can rank.
+func (col *collector) add(c candidate, build func() Hit) {
+	col.mu.Lock()
+	defer col.mu.Unlock()
+	if order, seen := col.first[c.key]; seen && order <= c.order {
+		return
+	}
+	col.first[c.key] = c.order
+	if col.worst != nil && col.worst.before(c) {
+		delete(col.top, c.key)
+		return
+	}
+	col.top[c.key] = ranked{c, build()}
+	if len(col.top) > 2*col.limit+64 {
+		all := col.sorted()
+		for _, r := range all[col.limit:] {
+			delete(col.top, r.key)
+		}
+		worst := all[col.limit-1].candidate
+		col.worst = &worst
+	}
+}
+
+func (col *collector) sorted() []ranked {
+	all := make([]ranked, 0, len(col.top))
+	for _, r := range col.top {
+		all = append(all, r)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].before(all[j].candidate) })
+	return all
+}
+
+func (col *collector) hits() []Hit {
+	var hits []Hit
+	for _, r := range col.sorted() {
+		if len(hits) == col.limit {
+			break
+		}
+		hits = append(hits, r.hit)
+	}
+	return hits
+}
+
+type turnHash [sha1.Size]byte
+
+func turnKey(qa QARecord) turnHash {
+	return sha1.Sum([]byte(strings.Join(strings.Fields(qa.Q), " ") + "\x00" + strings.Join(strings.Fields(qa.A), " ")))
 }
 
 func shorten(s string, max int) string {

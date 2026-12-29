@@ -1,7 +1,6 @@
 package crossmem
 
 import (
-	"bufio"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/muthuishere/crossmemcli/internal/budget"
 )
 
 const (
@@ -19,9 +20,9 @@ const (
 	briefPreviewChars = 9000
 	fullPreviewChars  = 24000
 	previewLines      = 4000
-	// previewWorkers bounds concurrent transcript reads so we go fast without
-	// tripping "too many open files".
-	previewWorkers = 24
+	// previewWorkers bounds concurrent transcript reads: fast, without
+	// tripping "too many open files" or holding many large lines at once.
+	previewWorkers = 8
 )
 
 // buildContext renders a bundle of the most recent sessions matching the folder.
@@ -219,28 +220,102 @@ func (c *Client) jsonlPreview(path string, provider string, maxChars int, maxLin
 	}
 	defer file.Close()
 
-	ring := make([]string, 0, maxLines)
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if len(ring) == maxLines {
-			copy(ring, ring[1:])
-			ring[len(ring)-1] = line
-		} else {
-			ring = append(ring, line)
-		}
+	// Keep the text of the last maxLines lines, not the lines: a line can be
+	// megabytes of tool output that the preview never shows.
+	ring := newPreviewRing(maxLines, maxChars)
+	st := &readStats{}
+	maxLine := budget.New().MaxLine
+	skipped, err := eachLine(file, maxLine, func(line []byte) {
+		ring.add(extractJSONLText(line, provider))
+	})
+	st.longLines.Add(int64(skipped))
+	if err != nil {
+		c.log.debugf("jsonl preview read path=%q err=%q", path, err)
+		st.unreadable.Add(1)
 	}
+	c.report(st, maxLine, 0)
 
-	var chunks []string
-	for _, line := range ring {
-		text := extractJSONLText([]byte(line), provider)
-		if text == "" {
-			continue
-		}
-		chunks = append(chunks, text)
+	return ring.preview("\n\n")
+}
+
+// manyChunks is when fitPreview starts capping each chunk to a share of the
+// budget.
+const manyChunks = 6
+
+// previewRing holds what fitPreview needs of the chunks in the last maxLines
+// lines, so memory follows the preview size and not the transcript size.
+type previewRing struct {
+	maxChars int
+	lines    []ringChunk // each capped to its share of the budget
+	seen     int
+	// recent are the last chunks in longer form, for a window with too few
+	// chunks to be capped.
+	recent []ringRecent
+}
+
+type ringChunk struct {
+	head string
+	n    int // length of the whole chunk
+}
+
+type ringRecent struct {
+	line int
+	text string
+}
+
+func newPreviewRing(maxLines, maxChars int) *previewRing {
+	return &previewRing{maxChars: maxChars, lines: make([]ringChunk, maxLines)}
+}
+
+func (r *previewRing) add(chunk string) {
+	at := r.seen % len(r.lines)
+	r.seen++
+	share := r.maxChars / manyChunks
+	head := chunk
+	if len(head) > share {
+		head = strings.Clone(head[:share])
 	}
-	return fitPreview(chunks, "\n\n", maxChars)
+	r.lines[at] = ringChunk{head, len(chunk)}
+	if chunk == "" {
+		return
+	}
+	// Both ends are enough: no preview takes more than maxChars from either.
+	if len(chunk) > 2*r.maxChars {
+		chunk = chunk[:r.maxChars] + chunk[len(chunk)-r.maxChars:]
+	}
+	r.recent = append(r.recent, ringRecent{r.seen - 1, chunk})
+	if len(r.recent) > manyChunks {
+		r.recent = append(r.recent[:0], r.recent[1:]...)
+	}
+}
+
+func (r *previewRing) preview(separator string) string {
+	if r.maxChars <= 0 {
+		return ""
+	}
+	first := max(0, r.seen-len(r.lines))
+	share := r.maxChars / manyChunks
+	var chunks []string
+	for i := first; i < r.seen; i++ {
+		c := r.lines[i%len(r.lines)]
+		switch {
+		case c.n == 0:
+		case share > 0 && c.n > share:
+			chunks = append(chunks, condensed(c.head, c.n-share))
+		default:
+			chunks = append(chunks, c.head)
+		}
+	}
+	if len(chunks) >= manyChunks {
+		return joinPreview(chunks, separator, r.maxChars)
+	}
+	chunks = chunks[:0]
+	for _, c := range r.recent {
+		if c.line >= first {
+			chunks = append(chunks, c.text)
+		}
+	}
+	return fitPreview(chunks, separator, r.maxChars)
 }
 
 func extractJSONLText(raw []byte, provider string) string {
@@ -482,13 +557,18 @@ func fitPreview(chunks []string, separator string, maxChars int) string {
 	// A single pasted file can be longer than the whole budget. Cap each turn
 	// so one paste cannot crowd out the conversation around it — but only once
 	// there are enough turns for the trade to be worth making.
-	if len(chunks) >= 6 {
+	if len(chunks) >= manyChunks {
 		capped := make([]string, 0, len(chunks))
 		for _, chunk := range chunks {
-			capped = append(capped, condenseChunk(chunk, maxChars/6))
+			capped = append(capped, condenseChunk(chunk, maxChars/manyChunks))
 		}
 		chunks = capped
 	}
+	return joinPreview(chunks, separator, maxChars)
+}
+
+// joinPreview joins chunks that are already capped, eliding the middle.
+func joinPreview(chunks []string, separator string, maxChars int) string {
 	joined := strings.Join(chunks, separator)
 	if len(joined) <= maxChars {
 		return joined
@@ -511,7 +591,11 @@ func condenseChunk(chunk string, max int) string {
 	if max <= 0 || len(chunk) <= max {
 		return chunk
 	}
-	return strings.TrimSpace(chunk[:max]) + fmt.Sprintf(" ...[%d chars trimmed]", len(chunk)-max)
+	return condensed(chunk[:max], len(chunk)-max)
+}
+
+func condensed(head string, trimmed int) string {
+	return strings.TrimSpace(head) + fmt.Sprintf(" ...[%d chars trimmed]", trimmed)
 }
 
 // snapForward and snapBackward move a cut to the nearest line boundary so a
