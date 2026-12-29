@@ -435,7 +435,7 @@ func (c *Client) copyStoreDir(root string, dest string) (int, int64, error) {
 			return nil
 		}
 		if d.IsDir() {
-			if path != root && skipExportDir(d.Name()) {
+			if path != root && (skipExportDir(d.Name()) || isSearchCache(path)) {
 				return filepath.SkipDir
 			}
 			return nil

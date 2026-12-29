@@ -40,6 +40,10 @@ type Options struct {
 	// waiting for another crossmem process, or transcript text that was too
 	// large to read. nil discards them.
 	Notice io.Writer
+	// NoCache turns the search cache off for this client: Search then neither
+	// reads nor writes it. The user's config file can turn it off too, and an
+	// application cannot turn it back on.
+	NoCache bool
 }
 
 // Client reads local agent session stores. It holds no process-global state:
@@ -75,6 +79,7 @@ func New(opts Options) (*Client, error) {
 		c.config = config
 	}
 	c.config.Memory = c.memorySetting(opts)
+	c.config.Cache = c.cacheSetting(opts)
 	if opts.CurrentSessionIDs != nil {
 		c.currentIDs = map[string]bool{}
 		for _, id := range opts.CurrentSessionIDs {
@@ -104,6 +109,23 @@ func (c *Client) memorySetting(opts Options) MemoryConfig {
 		memory = lowerMemory(memory, checkPercent("Options.MemoryPercent", opts.MemoryPercent))
 	}
 	return memory
+}
+
+// cacheSetting is the strictest of the settings that apply.
+func (c *Client) cacheSetting(opts Options) CacheConfig {
+	cache := c.config.Cache
+	if opts.Config != nil {
+		user, err := LoadConfig()
+		if err != nil {
+			c.log.debugf("config load for cache err=%q", err)
+		}
+		cache = stricterCache(cache, user.Cache)
+	}
+	if opts.NoCache {
+		off := false
+		cache.Enabled = &off
+	}
+	return cache
 }
 
 // LoadMode selects how much of a session Load renders.
@@ -269,7 +291,14 @@ func defaultClient() *Client {
 			if memory == (MemoryConfig{}) && config.Exists {
 				memory.Note = "the config file could not be used; memory.percent is the default"
 			}
-			config = Config{Path: config.Path, Exists: config.Exists, Memory: memory}
+			// Nor may it turn a cache back on: the default is off for a file
+			// that could not be used.
+			cache := config.Cache
+			if cache == (CacheConfig{}) && config.Exists {
+				off := false
+				cache.Enabled = &off
+			}
+			config = Config{Path: config.Path, Exists: config.Exists, Memory: memory, Cache: cache}
 		}
 		c.config = config
 		defaultCli = c

@@ -264,6 +264,9 @@ func (c *Client) eachAgyIndexed(id string, st *readStats, emit func(event)) {
 	if err != nil {
 		// Older releases have no index.
 		c.log.debugf("agy index query session=%q err=%q", id, err)
+		if !strings.Contains(err.Error(), "no such") {
+			st.unreadable.Add(1)
+		}
 		return
 	}
 	defer rows.Close()

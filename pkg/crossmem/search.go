@@ -31,6 +31,9 @@ type SearchOptions struct {
 	IncludeCurrent bool
 	// SkipLinkedWorktrees confines CWD matching to the folder itself.
 	SkipLinkedWorktrees bool
+	// NoCache reads every transcript, neither using nor writing the search
+	// cache. The hits are the same either way.
+	NoCache bool
 }
 
 // Hit is one matching question/answer turn. Ref loads the whole session.
@@ -134,9 +137,13 @@ func (c *Client) searchMany(opts SearchOptions, queries []string) ([]QueryHits, 
 		collectors[i] = newCollector(limit)
 	}
 	plan, st := c.plan(), &readStats{}
+	var cache *searchCache
+	if !opts.NoCache {
+		cache = c.openCache()
+	}
 	c.forEachSession(sessions, plan.Workers, plan.InFlight, func(index int, session Session) {
 		turn := 0
-		c.eachQA(session, turnLite, plan, st, func(qa QARecord) {
+		match := func(qa QARecord) {
 			turn++
 			q, a := strings.ToLower(qa.Q), strings.ToLower(qa.A)
 			var key turnHash
@@ -153,6 +160,8 @@ func (c *Client) searchMany(opts SearchOptions, queries []string) ([]QueryHits, 
 					order: uint64(index)<<32 | uint64(uint32(turn)),
 				}, func() Hit {
 					hit := makeHit(qa, q, a, words[0], score)
+					// A hit outlives its turn; keep none of the turn's text.
+					hit.Snippet, hit.Question = strings.Clone(hit.Snippet), strings.Clone(hit.Question)
 					hit.Provider, hit.Ref, hit.SessionID = session.Provider, session.Ref, session.ID
 					if hit.Folder == "" {
 						hit.Folder = session.Workspace
@@ -160,12 +169,22 @@ func (c *Client) searchMany(opts SearchOptions, queries []string) ([]QueryHits, 
 					return hit
 				})
 			}
-		})
+		}
+		if cache == nil {
+			c.eachQA(session, turnLite, plan, st, match)
+			return
+		}
+		cache.eachQA(session, plan.MaxLine, plan.MaxTurn, st, func(st *readStats, emit func(QARecord)) {
+			c.eachQA(session, turnLite, plan, st, emit)
+		}, match)
 	})
 	if err := c.canceled(); err != nil {
 		return nil, err
 	}
 	c.report(st, plan.MaxLine, plan.MaxTurn)
+	if cache != nil {
+		cache.finish(sessions)
+	}
 	results := make([]QueryHits, len(queries))
 	for i, query := range queries {
 		results[i] = QueryHits{Query: query, Hits: collectors[i].hits()}

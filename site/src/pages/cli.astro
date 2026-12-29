@@ -151,6 +151,9 @@ crossmem sync --prune            # rclone sync: delete extras at the destination
 </section>
 
 <section id="config">
+  <h2><code>cache [clear]</code></h2>
+  <p>Search keeps each session's questions and answers so the next search reads only what changed, with the same hits. The files are private to you, never exported or synced, and sessions holding a recognised key, token or password are not stored. <code>cache</code> shows its folder and size, <code>cache clear</code> deletes it, <code>search --no-cache</code> skips it, and <code>config set cache.enabled false</code> or <code>config set cache.maxMB N</code> turn it off or bound it (default 1024).</p>
+
   <h2><code>config</code></h2>
   <p>Shows the config file location and, for every store, the paths crossmem looks in <em>on this machine</em> and which of them exist. It is how you check a store was found and learn the exact key to override.</p>
 <pre><code>crossmem config

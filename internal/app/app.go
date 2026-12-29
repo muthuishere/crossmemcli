@@ -40,6 +40,7 @@ Commands:
   import [options] [folder]               import a qa.jsonl into a folder's .crossmem/
   sync [options]                          push (or pull) the dump dir with rclone
   config [options]                        show where each store is looked for, and override it
+  cache [clear]                           show or delete the search cache
   install --skills [options]              reinstall the global crossmem-loader skill (installed automatically)
   uninstall --skills [options]            remove the global crossmem-loader skill
   help [command]                          display help for command
@@ -132,6 +133,7 @@ Options:
   --query <words>                         one query; repeatable
   --include-current                       also search the session this process is running inside
   --no-worktrees                          match only this folder, not the repo's other git worktrees
+  --no-cache                              read every transcript, without the search cache
   --json                                  print hits as JSON
   -h, --help                              display help for command
 
@@ -345,6 +347,8 @@ Examples:
 
 const configHelpText = `Usage: crossmem config [options]
        crossmem config set memory.percent <1-20>
+       crossmem config set cache.enabled <true|false>
+       crossmem config set cache.maxMB <megabytes>
 
 Show the config file location and, for every store, the paths crossmem looks in
 on this machine and which of them exist. Use it to check a store was found, or
@@ -371,6 +375,8 @@ File: ~/.config/crossmemcli/config.json    (override with $CROSSMEM_CONFIG)
   memory        {"percent": N}: share of RAM for all crossmem processes
                 together, 1 to 20; unset, 10 up to 16 GB of RAM and 5 above.
                 "config set memory.percent N" writes it
+  cache         {"enabled": false, "maxMB": N}: the search cache, on by default
+                and at most 1024 MB; see "crossmem help cache"
   defaults      what happens with no flags: mode is "summary" or "full",
                 limit is a session count. A flag on the command line wins.
   stores        replaces the built-in locations for that store
@@ -474,6 +480,8 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 		return runSync(args[1:], stdout)
 	case "config":
 		return runConfig(args[1:], stdout)
+	case "cache":
+		return runCache(args[1:], stdout)
 	case "install":
 		return runTopLevelSkillAction("install", args[1:], stdout, stderr)
 	case "uninstall":
@@ -520,6 +528,8 @@ func commandHelp(command string) (string, bool) {
 		return guardrailsHelpText, true
 	case "config":
 		return configHelpText, true
+	case "cache":
+		return cacheHelpText, true
 	case "install":
 		return installHelpText, true
 	case "uninstall":
@@ -782,14 +792,76 @@ func humanBytes(bytes int64) string {
 	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
+const cacheHelpText = `Usage: crossmem cache [--json]
+       crossmem cache clear
+
+Show or delete the search cache: each session's questions and answers, kept so a
+later search reads only what changed. It never changes what a search returns.
+
+It holds conversation text, in files only you can read (0600, in a 0700 folder
+under your user cache folder), and is never exported or synced. Sessions in
+which search would hide a key, token or password are not stored; they are read
+again every time.
+
+Turn it off for one search with --no-cache, or always with
+"crossmem config set cache.enabled false". Bound it with
+"crossmem config set cache.maxMB N" (default 1024); the oldest sessions go first.
+
+Options:
+  --json                                  print as JSON
+  -h, --help                              display help for command
+`
+
+func runCache(args []string, stdout io.Writer) error {
+	if isHelpRequest(args) {
+		_, _ = fmt.Fprint(stdout, cacheHelpText)
+		return nil
+	}
+	if len(args) == 1 && args[0] == "clear" {
+		if err := crossmem.ClearSearchCache(); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "search cache cleared")
+		return nil
+	}
+	if len(args) > 1 || len(args) == 1 && args[0] != "--json" {
+		return fmt.Errorf("usage: crossmem cache [--json | clear]")
+	}
+	info := crossmem.SearchCacheInfo()
+	if len(args) == 1 {
+		return writeJSON(stdout, info)
+	}
+	if info.Note != "" {
+		fmt.Fprintf(stdout, "note:    %s\n", info.Note)
+	}
+	fmt.Fprintf(stdout, "folder:  %s\nenabled: %t\nsize:    %d sessions, %.1f MB of at most %d MB\n",
+		info.Dir, info.Enabled, info.Entries, float64(info.Bytes)/(1<<20), info.MaxBytes>>20)
+	return nil
+}
+
 func runConfig(args []string, stdout io.Writer) error {
 	if isHelpRequest(args) {
 		_, _ = fmt.Fprint(stdout, configHelpText)
 		return nil
 	}
 	if len(args) > 0 && args[0] == "set" {
+		if len(args) == 3 && strings.HasPrefix(args[1], "cache.") {
+			path, cache, err := crossmem.SetCache(strings.TrimPrefix(args[1], "cache."), args[2])
+			if err != nil {
+				return err
+			}
+			if cache.Note != "" {
+				fmt.Fprintf(stdout, "note: %s\n", cache.Note)
+			}
+			value := strconv.Itoa(cache.MaxMB)
+			if cache.Enabled != nil {
+				value = strconv.FormatBool(*cache.Enabled)
+			}
+			fmt.Fprintf(stdout, "%s = %s in %s\n", args[1], value, path)
+			return nil
+		}
 		if len(args) != 3 || args[1] != "memory.percent" {
-			return fmt.Errorf("usage: crossmem config set memory.percent <1-20>")
+			return fmt.Errorf("usage: crossmem config set memory.percent|cache.enabled|cache.maxMB <value>")
 		}
 		path, memory, err := crossmem.SetMemoryPercent(args[2])
 		if err != nil {
@@ -1130,7 +1202,7 @@ func flagTakesValue(arg string) bool {
 		return false
 	}
 	switch name {
-	case "json", "full", "include-current", "subagents", "no-worktrees", "no-questions", "merge",
+	case "json", "full", "include-current", "subagents", "no-worktrees", "no-cache", "no-questions", "merge",
 		"global", "dry-run", "force", "prune", "pull", "skills", "agents", "help", "h",
 		"version", "V", "init":
 		return false
@@ -1232,6 +1304,7 @@ func runSearch(args []string, stdout io.Writer) error {
 	jsonOut := fs.Bool("json", false, "print JSON")
 	includeCurrent := fs.Bool("include-current", false, "include the current session")
 	noWorktrees := fs.Bool("no-worktrees", false, "match only this folder")
+	noCache := fs.Bool("no-cache", false, "read every transcript")
 	var queries repeatedFlag
 	fs.Var(&queries, "query", "one query; repeatable")
 	if err := fs.Parse(flagArgs); err != nil {
@@ -1264,6 +1337,7 @@ func runSearch(args []string, stdout io.Writer) error {
 		Limit:               *limit,
 		IncludeCurrent:      *includeCurrent,
 		SkipLinkedWorktrees: *noWorktrees,
+		NoCache:             *noCache,
 	}, queries)
 	sp.Stop()
 	if err != nil {

@@ -80,6 +80,16 @@ type readStats struct {
 	longLines  atomic.Int64
 	cutTurns   atomic.Int64
 	unreadable atomic.Int64
+	// longest and largest are the longest line read and the largest turn
+	// kept: the limits under which the same text is read.
+	longest atomic.Int64
+	largest atomic.Int64
+}
+
+// raise makes v at least n.
+func raise(v *atomic.Int64, n int) {
+	for old := v.Load(); int64(n) > old && !v.CompareAndSwap(old, int64(n)); old = v.Load() {
+	}
 }
 
 // report says, once, what was left out, so results are never silently short.
