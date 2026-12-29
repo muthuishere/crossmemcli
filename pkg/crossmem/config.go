@@ -69,6 +69,49 @@ type MemoryConfig struct {
 	Note string `json:"note,omitempty"`
 }
 
+// SetMemoryPercent writes memory.percent to the config file, keeping every
+// other key, and returns what was stored. The value is checked the way a value
+// read from the file is: out of range is clamped (and noted), and something that
+// is not a positive number is refused.
+func SetMemoryPercent(value string) (string, MemoryConfig, error) {
+	path := ConfigPath()
+	memory := parseMemory(json.RawMessage(`{"percent":` + value + `}`))
+	if memory.Percent == 0 {
+		return path, memory, fmt.Errorf("memory.percent %q is not a positive number", value)
+	}
+	doc := map[string]json.RawMessage{}
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return path, memory, fmt.Errorf("%s is not valid JSON, so it was left alone: %w", path, err)
+		}
+	case !os.IsNotExist(err):
+		return path, memory, err
+	}
+	block := map[string]any{}
+	_ = json.Unmarshal(doc["memory"], &block) // a block of the wrong shape is replaced
+	if block == nil {
+		block = map[string]any{}
+	}
+	block["percent"] = memory.Percent
+	if doc["memory"], err = json.Marshal(block); err != nil {
+		return path, memory, err
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return path, memory, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return path, memory, err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(out, '\n'), 0o644); err != nil {
+		return path, memory, err
+	}
+	return path, memory, os.Rename(tmp, path)
+}
+
 // parseMemory never fails: a bad limit must not discard the rest of the file,
 // and must not go unmentioned.
 func parseMemory(raw json.RawMessage) MemoryConfig {

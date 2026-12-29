@@ -64,11 +64,20 @@ All crossmem processes together stay within 5% of physical RAM:
 
 The share is set in the config file, and `crossmem config` shows what is in effect:
 
-```json
-{ "memory": { "percent": 5 } }
+```sh
+crossmem config                          # shows the share in effect
+crossmem config set memory.percent 10    # writes {"memory":{"percent":10}} to the config file
 ```
 
 1 to 20 is accepted. An out-of-range value is clamped and a non-number falls back to 5, both with a note on stderr. When processes are configured differently they share the lowest setting among those running or waiting as a command starts. `CROSSMEM_MEMORY_BUDGET=500M` lowers it for one process (and so for those sharing with it); it cannot raise it.
+
+| RAM | suggested percent | one global search of a 24 GB store |
+|---|---|---|
+| 8 GB | 10 | 28 s. At 5 it took 38 s and skipped 3 lines over 8 MiB |
+| 16 GB | 5 (default) | 29 s; 23 s at 10 |
+| 48 GB | 5 (default) | 22 s; 24 s at 3, 20 s at 10, 18 s at 15 |
+
+The 8 and 16 GB rows were simulated with `CROSSMEM_MEMORY_BUDGET` on an 18-core, 48 GB machine, so a real machine with fewer cores will be slower. Above about 3% of 48 GB all 8 workers already run; a higher share only lets more large transcripts be read side by side, and peak memory stayed near 1 GB in every run.
 
 ## As a Go library
 

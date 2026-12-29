@@ -335,6 +335,7 @@ Examples:
 `
 
 const configHelpText = `Usage: crossmem config [options]
+       crossmem config set memory.percent <1-20>
 
 Show the config file location and, for every store, the paths crossmem looks in
 on this machine and which of them exist. Use it to check a store was found, or
@@ -358,6 +359,8 @@ File: ~/.config/crossmemcli/config.json    (override with $CROSSMEM_CONFIG)
     }
   }
 
+  memory        {"percent": 5}: share of RAM for all crossmem processes
+                together, 1 to 20; "config set memory.percent N" writes it
   defaults      what happens with no flags: mode is "summary" or "full",
                 limit is a session count. A flag on the command line wins.
   stores        replaces the built-in locations for that store
@@ -745,6 +748,20 @@ func humanBytes(bytes int64) string {
 func runConfig(args []string, stdout io.Writer) error {
 	if isHelpRequest(args) {
 		_, _ = fmt.Fprint(stdout, configHelpText)
+		return nil
+	}
+	if len(args) > 0 && args[0] == "set" {
+		if len(args) != 3 || args[1] != "memory.percent" {
+			return fmt.Errorf("usage: crossmem config set memory.percent <1-20>")
+		}
+		path, memory, err := crossmem.SetMemoryPercent(args[2])
+		if err != nil {
+			return err
+		}
+		if memory.Note != "" {
+			fmt.Fprintf(stdout, "note: %s\n", memory.Note)
+		}
+		fmt.Fprintf(stdout, "memory.percent = %g in %s\n", memory.Percent, path)
 		return nil
 	}
 	fs := flag.NewFlagSet("config", flag.ContinueOnError)

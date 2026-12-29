@@ -49,6 +49,31 @@ func TestCollectorKeepsBestCopyAfterPruning(t *testing.T) {
 	}
 }
 
+func TestSetMemoryPercent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "config.json")
+	t.Setenv("CROSSMEM_CONFIG", path)
+	if _, m, err := SetMemoryPercent("8"); err != nil || m.Percent != 8 {
+		t.Fatal(m, err)
+	}
+	mustWrite(t, path, `{"dumpDir":"/tmp/d","memory":{"percent":8}}`)
+	if _, m, err := SetMemoryPercent("99"); err != nil || m.Percent != 20 || m.Note == "" {
+		t.Fatal(m, err)
+	}
+	for _, bad := range []string{"lots", "0", "-2", "", "1}"} {
+		if _, _, err := SetMemoryPercent(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	config, err := LoadConfig()
+	if err != nil || config.Memory.Percent != 20 || config.DumpDir != "/tmp/d" {
+		t.Fatalf("%v %+v", err, config)
+	}
+	mustWrite(t, path, "not json")
+	if _, _, err := SetMemoryPercent("5"); err == nil || readFile(t, path) != "not json" {
+		t.Fatal("a broken file must be left alone")
+	}
+}
+
 func TestProcessesShareTheLowestLimit(t *testing.T) {
 	t.Setenv(budget.Env, "")
 	dir := t.TempDir()
