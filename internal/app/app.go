@@ -605,6 +605,22 @@ func (r *repeatedFlag) Set(value string) error {
 	return nil
 }
 
+// waitersReserve is what twenty commands waiting for the gate hold between
+// them, about 17 MB each.
+const waitersReserve = 340 << 20
+
+// leaveRoomForWaiters collects harder during a full export on a small budget.
+// It carries whole turns with their tool output, and with the usual settings
+// could leave too little for the commands queued behind it. It costs a little
+// time and drops no more text.
+func leaveRoomForWaiters(total int64) {
+	if total >= 2<<30 {
+		return
+	}
+	debug.SetMemoryLimit(max((total-waitersReserve)/2, 64<<20))
+	debug.SetGCPercent(100)
+}
+
 func runExport(args []string, stdout io.Writer, stderr io.Writer) error {
 	if isHelpRequest(args) {
 		_, _ = fmt.Fprint(stdout, exportHelpText)
@@ -638,6 +654,9 @@ func runExport(args []string, stdout io.Writer, stderr io.Writer) error {
 	}
 	if positional == "" && fs.NArg() > 0 {
 		positional = fs.Arg(0)
+	}
+	if !*slim {
+		leaveRoomForWaiters(crossmem.MemoryLimits().Total)
 	}
 	sp := startSpinner(os.Stderr, "Exporting conversations…")
 	conv, err := crossmem.ExportConversations(crossmem.ConvExportOptions{

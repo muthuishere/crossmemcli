@@ -7,7 +7,7 @@ crossmem does two things:
 1. **Refer to past context.** Carry a session to the next agent and resume: `crossmem load . --limit 1`
 2. **Export your data for training.** Filtered training pairs from every agent you use: `crossmem export . --format chat`
 
-`crossmem` reads the session stores Claude Code, Codex, Devin, Copilot (VS Code and CLI), Antigravity (agy) and OpenCode already keep on your disk. Local reads only, no telemetry.
+`crossmem` reads the session stores Claude Code, Codex, Devin, Copilot (VS Code and CLI), Antigravity (agy), OpenCode, Grok, Kimi Code and the Gemini CLI already keep on your disk. Local reads only, no telemetry.
 
 **Docs: [muthuishere.github.io/crossmemcli](https://muthuishere.github.io/crossmemcli/)** — [install](https://muthuishere.github.io/crossmemcli/install) · [quickstart](https://muthuishere.github.io/crossmemcli/quickstart) · [export](https://muthuishere.github.io/crossmemcli/export) · [CLI reference](https://muthuishere.github.io/crossmemcli/cli) · [tools & stores](https://muthuishere.github.io/crossmemcli/stores) · [the agent skill](https://muthuishere.github.io/crossmemcli/skill) · [how it works](https://muthuishere.github.io/crossmemcli/architecture) · [troubleshooting](https://muthuishere.github.io/crossmemcli/troubleshooting) · for agents: [llms.txt](https://muthuishere.github.io/crossmemcli/llms.txt)
 
@@ -41,6 +41,13 @@ Repo instruction files (`AGENTS.md`, `CLAUDE.md`, `.agents/AGENTS.md`, `.claude/
 
 ```sh
 crossmem export --format chat --out ~/conversations --since 2026-06-01 --exclude '^Reply with exactly' --min-chars 20 --replace 'jane doe|jane=>USER'
+```
+
+For a daily sync, `--incremental` exports only the sessions active since the last successful run and merges them into the `qa.jsonl` already there, without repeating a pair. `--slim` leaves out the messages and does not read tool output, and `--since` takes a day, an RFC 3339 time or an age:
+
+```sh
+crossmem export --slim --incremental --out ~/qa
+crossmem export --since 7d --out ~/this-week
 ```
 
 `--replace` (or `--replace-file`) rewrites names and paths everywhere in the output. Secrets are not detected for you, so review the file before you share it.
@@ -93,6 +100,17 @@ hits, err := c.Search(ctx, crossmem.SearchOptions{Query: "rate limit"}) // cance
 `MemoryPercent` is clamped to 1 to 20; zero, NaN or a negative value leaves the user's config file, else the default for the machine. The user's file limit still applies when you pass your own `Config`, and the lower value wins. Calls wait for as long as another holds the gate, so give them a context with a deadline. Package-level functions such as `ExportConversations` follow the user's config only and cannot be canceled. A `Notice` or `Debug` writer must not call back into the library: it may be called while the gate is held.
 
 ## As a Go library
+
+Export and import are methods too, under the client's stores and memory limit, and stop when the context is done:
+
+```go
+res, err := c.Export(ctx, crossmem.ConvExportOptions{Out: "qa", Slim: true, Incremental: true})
+imp, err := c.Import(ctx, crossmem.ConvImportOptions{In: "qa", Out: "merged", Merge: true})
+// Or receive pairs one by one, without a file:
+_, err = c.ExportPairs(ctx, crossmem.ConvExportOptions{Since: "7d"}, func(p crossmem.QARecord) error { return nil })
+```
+
+`ExportPairs` holds the gate until it returns, so the callback should be quick and must not call a method that reads sessions (that returns `ErrInCallback` on the same goroutine, and waits forever from another).
 
 ```go
 c, _ := crossmem.New(crossmem.Options{})          // no process-global state
