@@ -156,8 +156,9 @@ func TestSearchMatchesWholeFileReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[turnHash]bool{}
-	var want []Hit
+	// The reference: rank every match, then keep the first copy of each turn.
+	var all []Hit
+	var keys []turnHash
 	for _, s := range sessions {
 		old := wholeFilePairs(t, c, s)
 		var lite []QARecord
@@ -175,20 +176,32 @@ func TestSearchMatchesWholeFileReference(t *testing.T) {
 		}
 		for _, qa := range old {
 			hit, ok := matchTurn(qa, []string{"needle"})
-			if !ok || seen[turnKey(qa)] {
+			if !ok {
 				continue
 			}
-			seen[turnKey(qa)] = true
 			hit.Provider, hit.Ref, hit.SessionID = s.Provider, s.Ref, s.ID
-			want = append(want, hit)
+			all, keys = append(all, hit), append(keys, turnKey(qa))
 		}
 	}
-	sort.SliceStable(want, func(i, j int) bool {
-		if want[i].Score != want[j].Score {
-			return want[i].Score > want[j].Score
+	order := make([]int, len(all))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, b := all[order[i]], all[order[j]]
+		if a.Score != b.Score {
+			return a.Score > b.Score
 		}
-		return want[i].Time > want[j].Time
+		return a.Time > b.Time
 	})
+	seen := map[turnHash]bool{}
+	var want []Hit
+	for _, i := range order {
+		if !seen[keys[i]] {
+			seen[keys[i]] = true
+			want = append(want, all[i])
+		}
+	}
 	for _, limit := range []int{1, 20, 1000} {
 		got, err := c.Search(context.Background(), SearchOptions{Query: "needle", Limit: limit})
 		if err != nil {

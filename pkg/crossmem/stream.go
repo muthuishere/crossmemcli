@@ -13,6 +13,20 @@ import (
 // bigBuffer is the largest line buffer kept for reuse.
 const bigBuffer = 1 << 20
 
+// bigLine admits one large line at a time. Decoding JSON can cost many times the
+// line, and in-flight bytes count files, not that: several large lines decoded
+// together would pass the budget however small the files are.
+var bigLine sync.Mutex
+
+// admit is called before decoding a line of n bytes; call the result when done.
+func admit(n int) func() {
+	if n <= bigBuffer {
+		return func() {}
+	}
+	bigLine.Lock()
+	return bigLine.Unlock
+}
+
 // eachLine calls fn with every non-blank line of r, trimmed. A line longer than
 // maxLine bytes is discarded as it is read, so memory stays bounded however long
 // it is; skipped counts those. The slice passed to fn is only valid during the
@@ -42,7 +56,9 @@ func eachLine(r io.Reader, maxLine int, fn func(line []byte)) (skipped int, err 
 				line = buf
 			}
 			if line = bytes.TrimSpace(line); len(line) > 0 {
+				done := admit(len(line))
 				fn(line)
+				done()
 			}
 		}
 		over = false

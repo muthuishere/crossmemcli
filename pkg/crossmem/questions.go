@@ -129,6 +129,7 @@ func userTexts(line []byte, provider string) []string {
 	if len(bytes.TrimSpace(line)) == 0 {
 		return nil
 	}
+	defer admit(len(line))()
 	var obj map[string]any
 	if json.Unmarshal(line, &obj) != nil || isSyntheticUserTurn(obj, provider) {
 		return nil

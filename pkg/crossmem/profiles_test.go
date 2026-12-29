@@ -26,7 +26,7 @@ func TestInitFindsProfilesAndIsIdempotent(t *testing.T) {
 
 	mk(t, filepath.Join(home, ".claude", "projects"))      // built-in default
 	mk(t, filepath.Join(home, ".claude-work", "projects")) // second profile
-	mk(t, filepath.Join(home, ".claude-notes"))    // no projects: not a profile
+	mk(t, filepath.Join(home, ".claude-notes"))            // no projects: not a profile
 	mk(t, filepath.Join(home, ".codex-alt", "sessions"))
 	mk(t, filepath.Join(home, ".karya", "projects"))
 	if err := os.Symlink(filepath.Join(home, ".claude-work", "projects"), filepath.Join(home, ".claude-link-projects")); err != nil {

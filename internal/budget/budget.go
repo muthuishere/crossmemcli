@@ -69,7 +69,7 @@ func planFor(total int64, procs int) Plan {
 		Heap:     heap,
 		Workers:  int(clamp(min(int64(procs), heap/(96<<20)), 1, 8)),
 		InFlight: max(heap/4, 1<<20),
-		MaxLine:  int(clamp(heap/12, 1<<20, 32<<20)),
+		MaxLine:  int(clamp(heap/24, 1<<20, 32<<20)),
 		MaxTurn:  int(clamp(heap/16, 1<<20, 64<<20)),
 	}
 }

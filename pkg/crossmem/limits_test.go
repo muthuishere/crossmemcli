@@ -32,6 +32,23 @@ func TestMemoryPercentIsValidated(t *testing.T) {
 	}
 }
 
+// Copies of one turn can carry different times. Dropping a pruned copy must not
+// lose a hit, whatever order they are read in.
+func TestCollectorKeepsBestCopyAfterPruning(t *testing.T) {
+	col := newCollector(1)
+	add := func(k int, time string, order uint64) {
+		col.add(candidate{key: turnHash{byte(k), byte(k >> 8), 1}, score: 1, time: time, order: order}, func() Hit { return Hit{Time: time, Score: k} })
+	}
+	add(0, "2026-03-01", 100)
+	for k := 1; k <= 66; k++ {
+		add(k, "2026-02-01", uint64(100+k))
+	}
+	add(0, "2026-01-01", 0)
+	if hits := col.hits(); len(hits) != 1 || hits[0].Time != "2026-03-01" {
+		t.Fatalf("hits = %+v", hits)
+	}
+}
+
 func TestProcessesShareTheLowestLimit(t *testing.T) {
 	t.Setenv(budget.Env, "")
 	dir := t.TempDir()

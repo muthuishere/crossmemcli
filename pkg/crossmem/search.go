@@ -237,31 +237,32 @@ type ranked struct {
 	hit Hit
 }
 
-// collector keeps the best hits of one query. Of identical turns the one from
-// the newest session wins, whatever order they were read in. It holds the text
-// of about 2*limit hits and a small key for every other distinct match.
+// collector keeps the best hits of one query. Of identical turns the best
+// ranked copy wins (the newest, then listing order), whatever order they were
+// read in: a later copy can then only move a turn up, so dropping what ranks
+// below the limit loses nothing. It holds the text of about 2*limit hits and a
+// small rank for every other distinct match.
 type collector struct {
 	mu    sync.Mutex
 	limit int
-	first map[turnHash]uint64 // lowest order seen for each distinct turn
+	first map[turnHash]candidate // best copy seen of each distinct turn
 	top   map[turnHash]ranked
 	worst *candidate // once pruned, nothing ranked after this can get in
 }
 
 func newCollector(limit int) *collector {
-	return &collector{limit: limit, first: map[turnHash]uint64{}, top: map[turnHash]ranked{}}
+	return &collector{limit: limit, first: map[turnHash]candidate{}, top: map[turnHash]ranked{}}
 }
 
 // add offers a match; build makes its Hit and only runs if it can rank.
 func (col *collector) add(c candidate, build func() Hit) {
 	col.mu.Lock()
 	defer col.mu.Unlock()
-	if order, seen := col.first[c.key]; seen && order <= c.order {
+	if best, seen := col.first[c.key]; seen && !c.before(best) {
 		return
 	}
-	col.first[c.key] = c.order
+	col.first[c.key] = c
 	if col.worst != nil && col.worst.before(c) {
-		delete(col.top, c.key)
 		return
 	}
 	col.top[c.key] = ranked{c, build()}

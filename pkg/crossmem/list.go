@@ -247,7 +247,10 @@ func (c *Client) readJSONLMeta(path string, provider string) (title string, cwd 
 	scanner.Buffer(*buf, 4*1024*1024)
 	for i := 0; i < 60 && scanner.Scan(); i++ {
 		var obj map[string]any
-		if err := json.Unmarshal(scanner.Bytes(), &obj); err != nil {
+		done := admit(len(scanner.Bytes()))
+		err := json.Unmarshal(scanner.Bytes(), &obj)
+		done()
+		if err != nil {
 			continue
 		}
 		switch provider {
