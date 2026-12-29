@@ -40,6 +40,9 @@ const (
 	settle = 2 * time.Second
 
 	entryDirty = 1 // holds a secret: read the source every time
+
+	sweepAlways = 500
+	sweepEvery  = time.Hour
 )
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
@@ -542,17 +545,33 @@ func (s *searchCache) finish(searched []Session) {
 	for _, session := range searched {
 		current[s.path(session)] = true
 	}
-	var entries []cacheEntry
+	entries := cacheEntries(s.dir)
+	unsearched := 0
+	for _, e := range entries {
+		if !current[e.path] {
+			unsearched++
+		}
+	}
+	// A deleted session's text must not stay, whatever was searched. Checking
+	// thousands of entries costs more than a narrow search, so then it is done
+	// once an hour; a search of everything leaves few to check and always does.
+	marker := filepath.Join(s.dir, "swept")
+	info, err := os.Stat(marker)
+	sweep := unsearched <= sweepAlways || err != nil || time.Since(info.ModTime()) >= sweepEvery
+	if sweep && unsearched > sweepAlways {
+		_ = os.WriteFile(marker, nil, 0o600)
+	}
 	var total int64
-	for _, e := range cacheEntries(s.dir) {
-		// A deleted session's text must not stay, whatever was searched.
-		if !current[e.path] && stale(e.path) {
+	kept := entries[:0]
+	for _, e := range entries {
+		if sweep && !current[e.path] && stale(e.path) {
 			_ = os.Remove(e.path)
 			continue
 		}
-		entries = append(entries, e)
+		kept = append(kept, e)
 		total += e.size
 	}
+	entries = kept
 	if total > s.max {
 		sort.Slice(entries, func(i, j int) bool { return entries[i].mod.Before(entries[j].mod) })
 		i := 0

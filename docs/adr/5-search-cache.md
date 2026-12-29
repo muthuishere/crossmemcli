@@ -11,9 +11,9 @@ A global search reads every transcript: tens of gigabytes to find text that is a
 
 Each session's questions and answers are kept in one file, and a search scans them instead of the transcript (`pkg/crossmem/cache.go`). Matching, ranking and duplicate removal are unchanged, so the hits are the same with and without it.
 
-Issue #2 proposes an index. It was not built:
+Issue #2 proposes an index of the turns, updated as sessions change. This is its first half (only questions and answers are kept, only new or changed sessions are read again) without the word and trigram indexes:
 
-- Search matches substrings and counts occurrences, so an index of words could not answer it, and one of trigrams could only narrow the sessions to scan.
+- Search matches substrings and counts occurrences, so an index of words with BM25 ranking would change what it returns, and one of trigrams could only narrow the sessions to scan.
 - There is little to narrow: scanning all cached text took about 0.25 s on a store of 13,000 sessions. Listing the sessions, which has to happen anyway to see what changed, took about 2 s.
 - An index needs segments, merging and its own rules for deletion. A file per session is replaced or removed.
 
@@ -30,7 +30,7 @@ An entry is written only from a complete read: not after a cancel, a skipped lin
 
 Search matches the text as it is and hides secrets only in what it prints. Storing redacted text would change the hits, their order and which turns count as duplicates. So a session in which `RedactSecrets` would hide something is not stored: the entry only says to read the source. What the patterns do not recognise is stored, as it is printed by search today.
 
-The cost is that those sessions are read on every search. On the store measured, about one session in nine, mostly short, and about half of a warm search's time. Storing them in the clear would save that time and put detected secrets in a second place; that was not done.
+The cost is that those sessions are read on every search. On the store measured, about one session in nine, and about half of a warm search's time. Storing them in the clear would save that time and put detected secrets in a second place; that was not done.
 
 ## Files
 
@@ -38,7 +38,7 @@ The cost is that those sessions are read on every search. On the store measured,
 - Never exported or synced: it is not a store, and export skips it even if a configured store contains it.
 - Written to a temp file and renamed. Not synced to disk: a torn entry fails its checksum and is rebuilt.
 - At most `cache.maxMB` (1024). The oldest sessions are dropped first, and are then not cached again while the cache is over half full.
-- Each search removes entries whose source files changed or are gone, whatever it was asked to search. A session deleted from inside a database stays until a search that sees the database changed, which is the next one.
+- A search removes entries whose source files changed or are gone, including sessions it was not asked to search. When that would mean checking more than 500 entries (a folder search against a large cache) it is done at most once an hour, because it cost as much as the search itself; a search of everything always removes them. So a deleted session's text can stay until the next search of everything, or the first search an hour after the last check.
 
 ## Memory
 

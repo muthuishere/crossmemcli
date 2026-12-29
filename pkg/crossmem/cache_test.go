@@ -132,14 +132,14 @@ func TestSearchCacheFollowsTheStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustWrite(t, r.file("two"), turnLines("two", "orchard watering by dusk", "at dawn"))
+	mustWrite(t, r.file("two"), turnLines("two", "orchard watering hours", "at dawn"))
 	if err := os.Chtimes(r.file("two"), info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
-		r.write("two", turnLines("two", "orchard watering by dusk", "at dawn"))
+		r.write("two", turnLines("two", "orchard watering hours", "at dawn"))
 	}
-	if got := r.same("rewritten"); !strings.Contains(got, "by dusk") {
+	if got := r.same("rewritten"); !strings.Contains(got, "hours") {
 		t.Fatalf("rewrite missed: %s", got)
 	}
 
@@ -161,7 +161,7 @@ func TestSearchCacheFollowsTheStores(t *testing.T) {
 	if n := len(cacheEntries(cacheDir())); n != before-1 {
 		t.Fatalf("entries = %d, want %d", n, before-1)
 	}
-	if got := r.same("deleted"); strings.Contains(got, "by dusk") {
+	if got := r.same("deleted"); strings.Contains(got, "hours") {
 		t.Fatalf("deleted session still found: %s", got)
 	}
 }
@@ -181,8 +181,15 @@ func TestSearchCacheSeesUncheckpointedWAL(t *testing.T) {
 	}
 	exec(`pragma journal_mode=wal`)
 	exec(`pragma wal_autocheckpoint=0`)
+	// A first write makes the log; then date both as old, so that the session
+	// is cached and there is an entry to reject.
+	exec(`update session set title = 'b'`)
 	r.age(r.ocPath)
+	r.age(r.ocPath + "-wal")
 	r.same("before")
+	if !strings.Contains(r.stored(), "fence height") {
+		t.Fatal("the database session was not cached before the write")
+	}
 	size := func() int64 {
 		info, err := os.Stat(r.ocPath)
 		if err != nil {
