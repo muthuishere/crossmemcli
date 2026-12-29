@@ -74,10 +74,10 @@ Without a setting the share follows the machine; a value you set always wins. 1 
 | RAM | default | one global search of a 24 GB store |
 |---|---|---|
 | 8 GB | 10% | 28 s. At 5% it took 38 s and skipped 3 lines over 8 MiB |
-| 16 GB | 10% | 23 s; 29 s at 5% |
-| 48 GB | 5% | 22 s; 24 s at 3%, 20 s at 10%, 18 s at 15% |
+| 16 GB | 10% | 24 s; 28 s at 5% |
+| 48 GB | 5% | 22 s; 26 s at 3%, 21 s at 10%, 20 s at 15% |
 
-The 8 and 16 GB rows were simulated with `CROSSMEM_MEMORY_BUDGET` on an 18-core, 48 GB machine, so a real machine with fewer cores will be slower. Above about 3% of 48 GB all 8 workers already run; a higher share only lets more large transcripts be read side by side, and peak memory stayed near 1 GB in every run.
+The 8 and 16 GB rows were simulated with `CROSSMEM_MEMORY_BUDGET` on an 18-core, 48 GB machine, so a real machine with fewer cores will be slower. Above about 3% of 48 GB all 8 workers already run; a higher share only lets more large transcripts be read side by side, and peak memory of one search stayed under 0.5 GB in every run.
 
 ## As a Go library
 
