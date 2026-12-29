@@ -1,0 +1,70 @@
+package crossmem
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/muthuishere/crossmemcli/internal/budget"
+)
+
+func TestMemoryPercentIsValidated(t *testing.T) {
+	for in, want := range map[string]struct {
+		percent float64
+		noted   bool
+	}{
+		`{}`: {0, false}, `{"percent":3}`: {3, false}, `{"percent":90}`: {20, true}, `{"percent":0.2}`: {1, true},
+		`{"percent":-1}`: {0, true}, `{"percent":"lots"}`: {0, true}, `7`: {0, true},
+	} {
+		got := parseMemory(json.RawMessage(in))
+		if got.Percent != want.percent || (got.Note != "") != want.noted {
+			t.Errorf("%s = %+v", in, got)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	mustWrite(t, path, `{"memory":{"percent":"x"},"dumpDir":"/tmp/d"}`)
+	t.Setenv("CROSSMEM_CONFIG", path)
+	config, err := LoadConfig()
+	if err != nil || config.DumpDir != "/tmp/d" || !strings.Contains(config.Memory.Note, "default 5") {
+		t.Fatalf("a bad limit must not discard the file: %v %+v", err, config)
+	}
+}
+
+func TestProcessesShareTheLowestLimit(t *testing.T) {
+	t.Setenv(budget.Env, "")
+	dir := t.TempDir()
+	t.Setenv(lockDirEnv, dir)
+	low, high := budget.Total(1), budget.Total(10)
+
+	// Another process, waiting or running, that is allowed less.
+	withdraw := announce(dir, low)
+	// And one that was killed: its file is left behind, unlocked.
+	stale := filepath.Join(dir, "limits", "p-stale")
+	mustWrite(t, stale, "1024")
+
+	c := helperClient(t.TempDir(), nil)
+	c.config.Memory.Percent = 10
+	release, err := c.heavy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.plan().Heap; got != low/2 {
+		t.Errorf("heap = %d, want half of the lowest total %d", got, low)
+	}
+	release()
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Error("a dead process's limit was not removed")
+	}
+
+	withdraw()
+	release, err = c.heavy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if got := c.plan().Heap; got != high/2 {
+		t.Errorf("heap = %d after the low one left, want %d", got, high/2)
+	}
+}

@@ -551,7 +551,7 @@ func isWithin(root string, path string) bool {
 // copyExtraFile exports one well-known instruction or memory file. Unlike a
 // store walk, it follows a symlink: these names are a fixed allowlist, and
 // keeping CLAUDE.md / AGENTS.md as a link to one shared copy is a common setup
-// (~/.claude-cys/CLAUDE.md -> ~/.claudedefault/CLAUDE.md). The resolved target
+// (~/.claude-work/CLAUDE.md -> ~/.claude-shared/CLAUDE.md). The resolved target
 // still passes the export filters, so a link into a vault or at a credential
 // file is not followed. It reports whether bytes were written.
 func (c *Client) copyExtraFile(source string, dest string) (bool, error) {

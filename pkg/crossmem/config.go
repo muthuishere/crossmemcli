@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/muthuishere/crossmemcli/internal/budget"
 )
 
 // Config is the optional user override file. crossmem ships a candidate list
@@ -25,7 +27,8 @@ import (
 //	    "opencode": "~/work/opencode/opencode*.db"
 //	  },
 //	  "dumpDir": "~/.assets/convdump",
-//	  "sync": { "remote": "hetzbox:companydata/convdump" }
+//	  "sync": { "remote": "hetzbox:companydata/convdump" },
+//	  "memory": { "percent": 5 }
 //	}
 //
 // Keys are "provider:kind" (see `crossmem scan` for every kind), or a bare
@@ -52,6 +55,45 @@ type Config struct {
 	DumpDir string `json:"dumpDir,omitempty"`
 	// Sync holds the rclone remote used by `crossmem sync`.
 	Sync SyncConfig `json:"sync,omitempty"`
+	// Memory limits how much RAM all crossmem processes use together.
+	Memory MemoryConfig `json:"memory"`
+}
+
+// MemoryConfig is the "memory" block of the config.
+type MemoryConfig struct {
+	// Percent of physical RAM for all crossmem processes together, 1 to 20.
+	// Zero means the default, 5. Processes with different settings share the
+	// lowest one.
+	Percent float64 `json:"percent,omitempty"`
+	// Note says why the value in the file was not used as written.
+	Note string `json:"note,omitempty"`
+}
+
+// parseMemory never fails: a bad limit must not discard the rest of the file,
+// and must not go unmentioned.
+func parseMemory(raw json.RawMessage) MemoryConfig {
+	if len(raw) == 0 {
+		return MemoryConfig{}
+	}
+	var block struct {
+		Percent *float64 `json:"percent"`
+	}
+	if err := json.Unmarshal(raw, &block); err != nil {
+		return MemoryConfig{Note: fmt.Sprintf("config memory.percent is not a number; using the default %d", budget.DefaultPercent)}
+	}
+	if block.Percent == nil {
+		return MemoryConfig{}
+	}
+	v := *block.Percent
+	switch {
+	case v <= 0:
+		return MemoryConfig{Note: fmt.Sprintf("config memory.percent %g is not positive; using the default %d", v, budget.DefaultPercent)}
+	case v < budget.MinPercent:
+		return MemoryConfig{Percent: budget.MinPercent, Note: fmt.Sprintf("config memory.percent %g is too low; using %d", v, budget.MinPercent)}
+	case v > budget.MaxPercent:
+		return MemoryConfig{Percent: budget.MaxPercent, Note: fmt.Sprintf("config memory.percent %g is too high; using %d", v, budget.MaxPercent)}
+	}
+	return MemoryConfig{Percent: v}
 }
 
 // SyncConfig configures `crossmem sync`, which pushes the dump directory to an
@@ -90,6 +132,7 @@ type configFile struct {
 	ExtraStores map[string]pathList `json:"extraStores"`
 	DumpDir     string              `json:"dumpDir"`
 	Sync        SyncConfig          `json:"sync"`
+	Memory      json.RawMessage     `json:"memory"`
 }
 
 type pathList []string
@@ -139,6 +182,7 @@ func LoadConfig() (Config, error) {
 	config.ExtraStores = toStringMap(file.ExtraStores)
 	config.DumpDir = file.DumpDir
 	config.Sync = file.Sync
+	config.Memory = parseMemory(file.Memory)
 	if err := config.validate(); err != nil {
 		return config, fmt.Errorf("%s: %w", path, err)
 	}
@@ -270,7 +314,8 @@ const configTemplate = `{
     "'stores' replaces the built-in locations for a store; 'extraStores' keeps them and adds more.",
     "'defaults' sets what happens with no flags: mode is 'summary' or 'full', limit is a session count.",
     "'dumpDir' sets where 'crossmem export' writes and 'crossmem sync' pushes from (default ~/.assets/convdump).",
-    "'sync.remote' is the rclone destination for 'crossmem sync', e.g. 'hetzbox:companydata/convdump'."
+    "'sync.remote' is the rclone destination for 'crossmem sync', e.g. 'hetzbox:companydata/convdump'.",
+    "'memory.percent' is the share of RAM all crossmem processes use together, 1 to 20 (default 5)."
   ],
   "defaults": {
     "mode": "summary"
@@ -282,6 +327,9 @@ const configTemplate = `{
   "dumpDir": "",
   "sync": {
     "remote": ""
+  },
+  "memory": {
+    "percent": 5
   }
 }
 `

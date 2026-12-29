@@ -62,7 +62,13 @@ All crossmem processes together stay within 5% of physical RAM:
 - one heavy command (search, export, list, load, update) runs at a time per user. The others wait for it, say so on stderr, and stop on Ctrl-C. The lock is released however its holder exits;
 - a line longer than the limit (32 MiB at most, less on small machines) is skipped, and stderr says how many were.
 
-`CROSSMEM_MEMORY_BUDGET=500M` lowers the budget. It cannot raise it.
+The share is set in the config file, and `crossmem config` shows what is in effect:
+
+```json
+{ "memory": { "percent": 5 } }
+```
+
+1 to 20 is accepted. An out-of-range value is clamped and a non-number falls back to 5, both with a note on stderr. When processes are configured differently they share the lowest setting among those running or waiting as a command starts. `CROSSMEM_MEMORY_BUDGET=500M` lowers it for one process (and so for those sharing with it); it cannot raise it.
 
 ## As a Go library
 

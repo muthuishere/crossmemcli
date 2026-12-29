@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-
-	"github.com/muthuishere/crossmemcli/internal/budget"
 )
 
 const (
@@ -128,7 +126,7 @@ func (c *Client) exportConversations(opts ConvExportOptions) (ConvExportResult, 
 		dropped  ConvExportDropped
 		replaced = make([]int, len(filter.replace))
 	)
-	plan, st := budget.New(), &readStats{}
+	plan, st := c.plan(), &readStats{}
 	// The chat format writes only questions and answers. With --replace rules
 	// the rest is still read, so the replacement counts cover it.
 	lite := filter.chat && len(filter.replace) == 0

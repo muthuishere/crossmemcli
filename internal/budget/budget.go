@@ -13,8 +13,13 @@ import (
 	"strings"
 )
 
-// Percent of physical RAM that all crossmem processes may use together.
-const Percent = 5
+// DefaultPercent of physical RAM is what all crossmem processes may use
+// together. The config can move it within MinPercent and MaxPercent.
+const (
+	DefaultPercent = 5
+	MinPercent     = 1
+	MaxPercent     = 20
+)
 
 // fallbackRAM is assumed when the machine's RAM cannot be read.
 const fallbackRAM = 4 << 30
@@ -22,13 +27,18 @@ const fallbackRAM = 4 << 30
 // Env lowers the budget, for example "200M". It can never raise it.
 const Env = "CROSSMEM_MEMORY_BUDGET"
 
-// Total is the number of bytes all crossmem processes may use together.
-func Total() int64 {
+// Total is the number of bytes all crossmem processes may use together, at the
+// given percent of RAM; zero or less means the default.
+func Total(percent float64) int64 {
 	ram := totalRAM()
 	if ram == 0 {
 		ram = fallbackRAM
 	}
-	total := int64(ram / 100 * Percent)
+	if !(percent > 0) {
+		percent = DefaultPercent
+	}
+	percent = min(max(percent, MinPercent), MaxPercent)
+	total := int64(float64(ram) / 100 * percent)
 	if v, ok := parseBytes(os.Getenv(Env)); ok && v < total {
 		total = v
 	}
@@ -50,8 +60,8 @@ type Plan struct {
 	MaxTurn int
 }
 
-// New returns the plan for this machine.
-func New() Plan { return planFor(Total(), runtime.GOMAXPROCS(0)) }
+// For returns the plan for a shared total.
+func For(total int64) Plan { return planFor(total, runtime.GOMAXPROCS(0)) }
 
 func planFor(total int64, procs int) Plan {
 	heap := total / 2
@@ -59,7 +69,7 @@ func planFor(total int64, procs int) Plan {
 		Heap:     heap,
 		Workers:  int(clamp(min(int64(procs), heap/(96<<20)), 1, 8)),
 		InFlight: max(heap/4, 1<<20),
-		MaxLine:  int(clamp(heap/32, 256<<10, 32<<20)),
+		MaxLine:  int(clamp(heap/12, 1<<20, 32<<20)),
 		MaxTurn:  int(clamp(heap/16, 1<<20, 64<<20)),
 	}
 }

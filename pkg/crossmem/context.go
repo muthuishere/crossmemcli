@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/muthuishere/crossmemcli/internal/budget"
 )
 
 const (
@@ -224,7 +222,7 @@ func (c *Client) jsonlPreview(path string, provider string, maxChars int, maxLin
 	// megabytes of tool output that the preview never shows.
 	ring := newPreviewRing(maxLines, maxChars)
 	st := &readStats{}
-	maxLine := budget.New().MaxLine
+	maxLine := c.plan().MaxLine
 	skipped, err := eachLine(file, maxLine, func(line []byte) {
 		ring.add(extractJSONLText(line, provider))
 	})

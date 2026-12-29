@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/muthuishere/crossmemcli/internal/budget"
 )
 
 // SearchOptions selects what Search looks through. Only questions and answers
@@ -135,7 +133,7 @@ func (c *Client) searchMany(opts SearchOptions, queries []string) ([]QueryHits, 
 	for i := range collectors {
 		collectors[i] = newCollector(limit)
 	}
-	plan, st := budget.New(), &readStats{}
+	plan, st := c.plan(), &readStats{}
 	c.forEachSession(sessions, plan.Workers, plan.InFlight, func(index int, session Session) {
 		turn := 0
 		c.eachQA(session, true, plan, st, func(qa QARecord) {

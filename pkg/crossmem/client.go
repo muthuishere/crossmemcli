@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mattn/go-isatty"
@@ -43,6 +44,8 @@ type Client struct {
 	currentIDs map[string]bool
 	log        *logger
 	notices    io.Writer
+	// granted is the shared memory total while this client holds the gate.
+	granted *atomic.Int64
 	// ctx is set only on the short-lived copy a public method makes for one
 	// call (see with); it is never stored on a client a caller holds.
 	ctx context.Context
@@ -50,7 +53,7 @@ type Client struct {
 
 // New builds a Client from opts.
 func New(opts Options) (*Client, error) {
-	c := &Client{log: newLogger(opts.Debug), notices: opts.Notice}
+	c := &Client{log: newLogger(opts.Debug), notices: opts.Notice, granted: &atomic.Int64{}}
 	if opts.Config != nil {
 		if err := opts.Config.validate(); err != nil {
 			return nil, err
@@ -226,7 +229,7 @@ func defaultClient() *Client {
 	defaultMu.Lock()
 	defer defaultMu.Unlock()
 	if defaultCli == nil {
-		c := &Client{log: newLogger(envDebugWriter()), currentIDs: envCurrentSessionIDs(), notices: terminalNotices{os.Stderr}}
+		c := &Client{log: newLogger(envDebugWriter()), currentIDs: envCurrentSessionIDs(), notices: terminalNotices{os.Stderr}, granted: &atomic.Int64{}}
 		config, err := LoadConfig()
 		if err != nil {
 			// A broken config must not take the whole CLI down: it is logged

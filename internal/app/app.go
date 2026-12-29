@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/muthuishere/crossmemcli/internal/budget"
 	"github.com/muthuishere/crossmemcli/internal/version"
 	"github.com/muthuishere/crossmemcli/pkg/crossmem"
 	"github.com/muthuishere/crossmemcli/pkg/skillinstall"
@@ -434,7 +433,7 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 	}
 	// A backstop only: what keeps memory bounded is the streaming readers and
 	// the one-heavy-command gate. The Go limit is soft.
-	debug.SetMemoryLimit(budget.New().Heap)
+	debug.SetMemoryLimit(crossmem.HeapLimit())
 	// The live heap is small and the garbage large, so the default collects
 	// thousands of times a run. Collect less often, within the limit above.
 	debug.SetGCPercent(300)
@@ -775,9 +774,10 @@ func runConfig(args []string, stdout io.Writer) error {
 	if *jsonOut {
 		payload := struct {
 			Config crossmem.Config           `json:"config"`
+			Memory crossmem.MemoryLimit      `json:"memory"`
 			Error  string                    `json:"error,omitempty"`
 			Stores []crossmem.StoreCandidate `json:"stores"`
-		}{Config: config, Stores: stores}
+		}{Config: config, Stores: stores, Memory: crossmem.MemoryLimits()}
 		if loadErr != nil {
 			payload.Error = loadErr.Error()
 		}
@@ -798,6 +798,11 @@ func runConfig(args []string, stdout io.Writer) error {
 	if mode == "" {
 		mode = crossmem.ModeSummary + " (built-in)"
 	}
+	memory := crossmem.MemoryLimits()
+	if memory.Note != "" {
+		fmt.Fprintf(stdout, "note:   %s\n", memory.Note)
+	}
+	fmt.Fprintf(stdout, "memory:        %g%% of RAM, %d MB for all crossmem processes together\n", memory.Percent, memory.Total>>20)
 	fmt.Fprintf(stdout, "default mode:  %s\n", mode)
 	if defaults.Limit > 0 {
 		fmt.Fprintf(stdout, "default limit: %d\n", defaults.Limit)

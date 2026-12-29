@@ -32,7 +32,7 @@ func (c *Client) eachQA(session Session, lite bool, plan budget.Plan, st *readSt
 // sessionEvents returns every event of one session, for Transcript and previews.
 func (c *Client) sessionEvents(session Session) []event {
 	var events []event
-	plan, st := budget.New(), &readStats{}
+	plan, st := c.plan(), &readStats{}
 	c.eachEvent(session, plan.MaxLine, st, func(e event) { events = append(events, e) })
 	c.report(st, plan.MaxLine, plan.MaxTurn)
 	return events
