@@ -2,6 +2,7 @@ package crossmem
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ func TestMemoryPercentIsValidated(t *testing.T) {
 	mustWrite(t, path, `{"memory":{"percent":"x"},"dumpDir":"/tmp/d"}`)
 	t.Setenv("CROSSMEM_CONFIG", path)
 	config, err := LoadConfig()
-	if err != nil || config.DumpDir != "/tmp/d" || !strings.Contains(config.Memory.Note, "default 5") {
+	if err != nil || config.DumpDir != "/tmp/d" || !strings.Contains(config.Memory.Note, fmt.Sprintf("default %g", budget.Default())) {
 		t.Fatalf("a bad limit must not discard the file: %v %+v", err, config)
 	}
 }
@@ -71,6 +72,19 @@ func TestSetMemoryPercent(t *testing.T) {
 	mustWrite(t, path, "not json")
 	if _, _, err := SetMemoryPercent("5"); err == nil || readFile(t, path) != "not json" {
 		t.Fatal("a broken file must be left alone")
+	}
+}
+
+// The template must leave the percent to the machine.
+func TestInitConfigDoesNotPinThePercent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("CROSSMEM_CONFIG", path)
+	if _, created, err := InitConfig(); err != nil || !created {
+		t.Fatal(created, err)
+	}
+	config, err := LoadConfig()
+	if err != nil || config.Memory.Percent != 0 || config.Memory.Note != "" {
+		t.Fatalf("%v %+v", err, config.Memory)
 	}
 }
 

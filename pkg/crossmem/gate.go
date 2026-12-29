@@ -119,6 +119,8 @@ func HeapLimit() int64 { return defaultClient().plan().Heap }
 // MemoryLimit is the memory setting in effect, for `crossmem config`.
 type MemoryLimit struct {
 	Percent float64 `json:"percent"`
+	// Set says the percent comes from the config, not from the default.
+	Set bool `json:"set"`
 	// Total is the bytes this process's setting allows all processes together.
 	Total int64  `json:"totalBytes"`
 	Note  string `json:"note,omitempty"`
@@ -128,10 +130,11 @@ type MemoryLimit struct {
 func MemoryLimits() MemoryLimit {
 	c := defaultClient()
 	percent := c.config.Memory.Percent
-	if percent == 0 {
-		percent = budget.DefaultPercent
+	set := percent > 0
+	if !set {
+		percent = budget.Default()
 	}
-	return MemoryLimit{Percent: percent, Total: c.ownTotal(), Note: c.config.Memory.Note}
+	return MemoryLimit{Set: set, Percent: percent, Total: c.ownTotal(), Note: c.config.Memory.Note}
 }
 
 // heavy waits for the gate and returns the function that opens it again. Waiting

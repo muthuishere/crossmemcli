@@ -56,7 +56,7 @@ With `--query`, `--json` prints `[{"query": "...", "hits": [...]}]`; a plain que
 
 ## Memory
 
-All crossmem processes together stay within 5% of physical RAM:
+All crossmem processes together stay within a share of physical RAM: 10% on machines up to 16 GB, 5% above.
 
 - transcripts are read line by line, and tool output is dropped as it is read;
 - one heavy command (search, export, list, load, update) runs at a time per user. The others wait for it, say so on stderr, and stop on Ctrl-C. The lock is released however its holder exits;
@@ -69,13 +69,13 @@ crossmem config                          # shows the share in effect
 crossmem config set memory.percent 10    # writes {"memory":{"percent":10}} to the config file
 ```
 
-1 to 20 is accepted. An out-of-range value is clamped and a non-number falls back to 5, both with a note on stderr. When processes are configured differently they share the lowest setting among those running or waiting as a command starts. `CROSSMEM_MEMORY_BUDGET=500M` lowers it for one process (and so for those sharing with it); it cannot raise it.
+Without a setting the share follows the machine; a value you set always wins. 1 to 20 is accepted. An out-of-range value is clamped and a non-number falls back to the default, both with a note on stderr. When processes are configured differently they share the lowest total among those running or waiting as a command starts. `CROSSMEM_MEMORY_BUDGET=500M` lowers it for one process (and so for those sharing with it); it cannot raise it.
 
-| RAM | suggested percent | one global search of a 24 GB store |
+| RAM | default | one global search of a 24 GB store |
 |---|---|---|
-| 8 GB | 10 | 28 s. At 5 it took 38 s and skipped 3 lines over 8 MiB |
-| 16 GB | 5 (default) | 29 s; 23 s at 10 |
-| 48 GB | 5 (default) | 22 s; 24 s at 3, 20 s at 10, 18 s at 15 |
+| 8 GB | 10% | 28 s. At 5% it took 38 s and skipped 3 lines over 8 MiB |
+| 16 GB | 10% | 23 s; 29 s at 5% |
+| 48 GB | 5% | 22 s; 24 s at 3%, 20 s at 10%, 18 s at 15% |
 
 The 8 and 16 GB rows were simulated with `CROSSMEM_MEMORY_BUDGET` on an 18-core, 48 GB machine, so a real machine with fewer cores will be slower. Above about 3% of 48 GB all 8 workers already run; a higher share only lets more large transcripts be read side by side, and peak memory stayed near 1 GB in every run.
 

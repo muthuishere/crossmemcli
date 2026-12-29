@@ -28,7 +28,7 @@ import (
 //	  },
 //	  "dumpDir": "~/.assets/convdump",
 //	  "sync": { "remote": "hetzbox:companydata/convdump" },
-//	  "memory": { "percent": 5 }
+//	  "memory": { "percent": 8 }
 //	}
 //
 // Keys are "provider:kind" (see `crossmem scan` for every kind), or a bare
@@ -62,8 +62,8 @@ type Config struct {
 // MemoryConfig is the "memory" block of the config.
 type MemoryConfig struct {
 	// Percent of physical RAM for all crossmem processes together, 1 to 20.
-	// Zero means the default, 5. Processes with different settings share the
-	// lowest one.
+	// Zero means the default: 10 up to 16 GB of RAM, 5 above. Processes share
+	// the lowest total among them.
 	Percent float64 `json:"percent,omitempty"`
 	// Note says why the value in the file was not used as written.
 	Note string `json:"note,omitempty"`
@@ -122,7 +122,7 @@ func parseMemory(raw json.RawMessage) MemoryConfig {
 		Percent *float64 `json:"percent"`
 	}
 	if err := json.Unmarshal(raw, &block); err != nil {
-		return MemoryConfig{Note: fmt.Sprintf("config memory.percent is not a number; using the default %d", budget.DefaultPercent)}
+		return MemoryConfig{Note: fmt.Sprintf("config memory.percent is not a number; using the default %g", budget.Default())}
 	}
 	if block.Percent == nil {
 		return MemoryConfig{}
@@ -130,7 +130,7 @@ func parseMemory(raw json.RawMessage) MemoryConfig {
 	v := *block.Percent
 	switch {
 	case v <= 0:
-		return MemoryConfig{Note: fmt.Sprintf("config memory.percent %g is not positive; using the default %d", v, budget.DefaultPercent)}
+		return MemoryConfig{Note: fmt.Sprintf("config memory.percent %g is not positive; using the default %g", v, budget.Default())}
 	case v < budget.MinPercent:
 		return MemoryConfig{Percent: budget.MinPercent, Note: fmt.Sprintf("config memory.percent %g is too low; using %d", v, budget.MinPercent)}
 	case v > budget.MaxPercent:
@@ -358,7 +358,7 @@ const configTemplate = `{
     "'defaults' sets what happens with no flags: mode is 'summary' or 'full', limit is a session count.",
     "'dumpDir' sets where 'crossmem export' writes and 'crossmem sync' pushes from (default ~/.assets/convdump).",
     "'sync.remote' is the rclone destination for 'crossmem sync', e.g. 'hetzbox:companydata/convdump'.",
-    "'memory.percent' is the share of RAM all crossmem processes use together, 1 to 20 (default 5)."
+    "'memory.percent' is the share of RAM all crossmem processes use together, 1 to 20 (unset: 10 up to 16 GB of RAM, 5 above)."
   ],
   "defaults": {
     "mode": "summary"
@@ -371,9 +371,7 @@ const configTemplate = `{
   "sync": {
     "remote": ""
   },
-  "memory": {
-    "percent": 5
-  }
+  "memory": {}
 }
 `
 

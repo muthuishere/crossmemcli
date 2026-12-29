@@ -1,6 +1,7 @@
 // Package budget turns this machine's RAM into the memory crossmem may use.
 //
-// The rule: all crossmem processes together stay within 5% of physical RAM. One
+// The rule: all crossmem processes together stay within a share of physical RAM,
+// 5% on large machines and 10% on small ones. One
 // heavy command runs at a time (see the gate in pkg/crossmem), so the plan
 // below is for that single holder and leaves the other half of the budget for
 // waiting processes and for memory the Go heap does not count.
@@ -13,12 +14,19 @@ import (
 	"strings"
 )
 
-// DefaultPercent of physical RAM is what all crossmem processes may use
-// together. The config can move it within MinPercent and MaxPercent.
+// All crossmem processes together may use a percent of physical RAM. The
+// config can set it within MinPercent and MaxPercent; unset, it is
+// smallMachinePercent up to 16 GB and largeMachinePercent above, because small
+// machines need the larger share to read long transcript lines.
 const (
-	DefaultPercent = 5
-	MinPercent     = 1
-	MaxPercent     = 20
+	MinPercent = 1
+	MaxPercent = 20
+
+	smallMachinePercent = 10
+	largeMachinePercent = 5
+	// smallMachine is 16 GiB with headroom for systems that report a little
+	// more than the nominal size.
+	smallMachine = 17 << 30
 )
 
 // fallbackRAM is assumed when the machine's RAM cannot be read.
@@ -29,13 +37,28 @@ const Env = "CROSSMEM_MEMORY_BUDGET"
 
 // Total is the number of bytes all crossmem processes may use together, at the
 // given percent of RAM; zero or less means the default.
-func Total(percent float64) int64 {
-	ram := totalRAM()
-	if ram == 0 {
-		ram = fallbackRAM
+func Total(percent float64) int64 { return totalFor(machineRAM(), percent) }
+
+// Default is the percent used on this machine when none is configured.
+func Default() float64 { return defaultFor(machineRAM()) }
+
+func machineRAM() uint64 {
+	if ram := totalRAM(); ram > 0 {
+		return ram
 	}
+	return fallbackRAM
+}
+
+func defaultFor(ram uint64) float64 {
+	if ram <= smallMachine {
+		return smallMachinePercent
+	}
+	return largeMachinePercent
+}
+
+func totalFor(ram uint64, percent float64) int64 {
 	if !(percent > 0) {
-		percent = DefaultPercent
+		percent = defaultFor(ram)
 	}
 	percent = min(max(percent, MinPercent), MaxPercent)
 	total := int64(float64(ram) / 100 * percent)

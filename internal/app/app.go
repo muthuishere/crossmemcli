@@ -116,7 +116,7 @@ answers all of them, so do that instead of starting one search per question.
 With --json the output is then [{"query": "...", "hits": [...]}].
 
 Only one heavy crossmem command runs at a time, to bound memory (all crossmem
-processes together stay within 5% of RAM). Others wait their turn and say so.
+processes together stay within a share of RAM). Others wait their turn and say so.
 
 Each hit shows the date, folder, a short snippet and the session ref to load
 with: crossmem load --session <ref>. Identical turns found in more than one
@@ -359,8 +359,9 @@ File: ~/.config/crossmemcli/config.json    (override with $CROSSMEM_CONFIG)
     }
   }
 
-  memory        {"percent": 5}: share of RAM for all crossmem processes
-                together, 1 to 20; "config set memory.percent N" writes it
+  memory        {"percent": N}: share of RAM for all crossmem processes
+                together, 1 to 20; unset, 10 up to 16 GB of RAM and 5 above.
+                "config set memory.percent N" writes it
   defaults      what happens with no flags: mode is "summary" or "full",
                 limit is a session count. A flag on the command line wins.
   stores        replaces the built-in locations for that store
@@ -819,7 +820,11 @@ func runConfig(args []string, stdout io.Writer) error {
 	if memory.Note != "" {
 		fmt.Fprintf(stdout, "note:   %s\n", memory.Note)
 	}
-	fmt.Fprintf(stdout, "memory:        %g%% of RAM, %d MB for all crossmem processes together\n", memory.Percent, memory.Total>>20)
+	source := "default for this machine"
+	if memory.Set {
+		source = "set in the config"
+	}
+	fmt.Fprintf(stdout, "memory:        %g%% of RAM (%s), %d MB for all crossmem processes together\n", memory.Percent, source, memory.Total>>20)
 	fmt.Fprintf(stdout, "default mode:  %s\n", mode)
 	if defaults.Limit > 0 {
 		fmt.Fprintf(stdout, "default limit: %d\n", defaults.Limit)
