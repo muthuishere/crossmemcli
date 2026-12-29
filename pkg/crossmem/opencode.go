@@ -8,6 +8,12 @@ import (
 	"strings"
 )
 
+// openCodeRole selects a message as just its role. Message rows run to tens of
+// megabytes (summaries, diffs), and a join repeats them for every part, so
+// selecting the data itself makes SQLite's sorter hold gigabytes.
+const openCodeRole = `json_object('role', case when json_valid(m.data) and json_type(m.data, '$.role') = 'text'
+	then json_extract(m.data, '$.role') else '' end)`
+
 // OpenCode (sst/opencode) keeps sessions in SQLite under its data directory —
 // ~/.local/share/opencode on Linux/macOS, %APPDATA%\opencode on Windows. A
 // stable build writes opencode.db; dev/local builds use opencode-dev.db /
@@ -179,7 +185,7 @@ func (c *Client) openCodePreviewFromDB(dbPath string, sessionID string, maxChars
 	defer db.Close()
 
 	rows, err := withRetry(c.log, "query opencode preview", func() (*sql.Rows, error) {
-		return db.Query(`select m.data, p.data from part p join message m on m.id = p.message_id where p.session_id = ? order by m.time_created, p.time_created limit 4000`, sessionID)
+		return db.Query(`select `+openCodeRole+`, p.data from part p join message m on m.id = p.message_id where p.session_id = ? order by m.time_created, p.time_created limit 4000`, sessionID)
 	})
 	if err != nil {
 		c.log.debugf("opencode preview query session=%q err=%q", sessionID, err)

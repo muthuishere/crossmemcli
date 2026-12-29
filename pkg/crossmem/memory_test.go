@@ -35,6 +35,7 @@ func helperClient(root string, notice io.Writer) *Client {
 		stores[key] = []string{filepath.Join(root, "nowhere")}
 	}
 	stores["claude:jsonl-projects"] = []string{filepath.Join(root, "claude")}
+	stores["opencode:sqlite-sessions"] = []string{filepath.Join(root, "opencode.db")}
 	c, err := New(Options{Config: &Config{Stores: stores}, CurrentSessionIDs: []string{}, Notice: notice})
 	if err != nil {
 		panic(err)

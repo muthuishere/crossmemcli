@@ -609,7 +609,7 @@ func (c *Client) eachOpenCodeEventInDB(dbPath string, sessionID string, emit fun
 	}
 	defer db.Close()
 	rows, err := withRetry(c.log, "query opencode events", func() (*sql.Rows, error) {
-		return db.Query(`select m.data, p.data from part p join message m on m.id = p.message_id where p.session_id = ? order by m.time_created, p.time_created`, sessionID)
+		return db.Query(`select `+openCodeRole+`, p.data from part p join message m on m.id = p.message_id where p.session_id = ? order by m.time_created, p.time_created`, sessionID)
 	})
 	if err != nil {
 		c.log.debugf("opencode events query session=%q err=%q", sessionID, err)
