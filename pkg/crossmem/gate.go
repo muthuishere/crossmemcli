@@ -150,6 +150,9 @@ func (c *Client) MemoryLimit() MemoryLimit {
 // holds almost no memory: callers take the gate before they list or read
 // anything.
 func (c *Client) heavy() (func(), error) {
+	if _, ok := inCallback.Load(goroutineID()); ok {
+		return nil, ErrInCallback
+	}
 	if note := c.config.Memory.Note; note != "" {
 		c.notice("%s", note)
 	}

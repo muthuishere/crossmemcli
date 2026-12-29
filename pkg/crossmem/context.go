@@ -84,6 +84,18 @@ func (c *Client) resolveRef(ref string) (Session, error) {
 			return Session{}, err
 		}
 		session = s
+	} else if id, ok := strings.CutPrefix(ref, "antigravity:"); ok {
+		s, err := c.loadAgySession(id)
+		if err != nil {
+			return Session{}, err
+		}
+		session = s
+	} else if src, id, ok := sourceForRef(ref); ok {
+		s, err := src.load(c, id)
+		if err != nil {
+			return Session{}, err
+		}
+		session = s
 	} else {
 		abs, err := filepath.Abs(expandHome(ref))
 		if err != nil {
@@ -141,6 +153,8 @@ func (c *Client) computePreviews(sessions []Session, maxChars int) []string {
 				out[i] = c.agyPreview(s.ID, maxChars)
 			case "copilot-cli":
 				out[i] = c.copilotCLIPreview(s.ID, maxChars)
+			case "grok", "kimi", "gemini":
+				out[i] = c.eventsPreview(s, maxChars)
 			default:
 				out[i] = c.jsonlPreview(s.Path, s.Provider, maxChars, previewLines)
 			}

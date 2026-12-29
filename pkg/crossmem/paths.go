@@ -88,6 +88,9 @@ var storeDefinitions = []storeDefinition{
 	{"karya", "jsonl-projects", []string{"$KARYA_HOME/projects", "~/.karya/projects"}, true, "Karya session JSONL files, one per session under a base64url-encoded project folder. Same path on every OS ($KARYA_HOME wins when set)."},
 	{"karya", "jsonl-sessions", []string{"$KARYA_HOME/sessions", "~/.karya/sessions"}, false, "Karya flat session JSONL files (older layout)."},
 	{"opencode", "sqlite-sessions", under(appDataRoots("opencode"), "opencode*.db"), true, "OpenCode SQLite session DB (also opencode-dev.db / opencode-local.db)."},
+	{"kimi", "sessions", []string{"~/.kimi-code/sessions"}, true, "Kimi Code CLI sessions: session_<id>/state.json + agents/main/wire.jsonl, grouped by workspace. Home-relative on every OS; oauth/ and credentials/ beside it are never read."},
+	{"gemini", "chats", []string{"~/.gemini/tmp"}, true, "Gemini CLI chats: <project>/chats/session-*.jsonl (older releases: session-*.json), with the project folder in <project>/.project_root. Home-relative on every OS."},
+	{"grok", "sessions", []string{"~/.grok/sessions"}, true, "Grok CLI sessions: one folder per session (summary.json, chat_history.jsonl, rewind_points.jsonl) under the URL-encoded working directory. Home-relative on every OS; auth.json beside it is never read."},
 }
 
 func under(roots []string, leaf string) []string {

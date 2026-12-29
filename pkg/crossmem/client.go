@@ -52,6 +52,8 @@ type Client struct {
 	notices    io.Writer
 	// granted is the shared memory total while this client holds the gate.
 	granted *atomic.Int64
+	// listErrors, when set for one call, counts stores that failed to list.
+	listErrors *atomic.Int64
 	// ctx is set only on the short-lived copy a public method makes for one
 	// call (see with); it is never stored on a client a caller holds.
 	ctx context.Context
